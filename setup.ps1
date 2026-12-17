@@ -184,8 +184,10 @@ try {
   } elseif (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue) {
     Fail "Port $Port is used by another program. Run setup with another port, e.g. -Port 8443."
   }
-  if (Get-NetTCPConnection -State Listen -LocalPort 4370 -ErrorAction SilentlyContinue) {
-    Fail 'Port 4370 (attendance device port) is used by another program on this PC.'
+  $zkBusy = @(Get-NetTCPConnection -State Listen -LocalPort 4370 -ErrorAction SilentlyContinue) + @(Get-NetUDPEndpoint -LocalPort 4370 -ErrorAction SilentlyContinue)
+  if ($zkBusy.Count -gt 0) {
+    $names = ($zkBusy | ForEach-Object { (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName } | Sort-Object -Unique) -join ', '
+    Fail "Port 4370 (attendance device port) is used by another program on this PC: $names. Close it and run setup again."
   }
 
   # ---------- 3. certificate ----------
@@ -319,20 +321,31 @@ try {
     Write-Host "   Not found: $Mdb" -ForegroundColor Yellow
     $Mdb = (Read-Host '   Type another path, or press Enter to skip').Trim().Trim('"')
   }
-  if ($Mdb) {
+  $import = Join-Path $root 'scripts\import-mdb.ps1'
+  $ps64 = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+  $ps32 = "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
+  $env:LAB_NODE = $node
+  while ($Mdb) {
     Info "Importing from $Mdb"
-    $import = Join-Path $root 'scripts\import-mdb.ps1'
-    $ps64 = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $ps32 = "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
     & $ps64 -NoProfile -ExecutionPolicy Bypass -File $import -Mdb $Mdb
-    if ($LASTEXITCODE -ne 0 -and (Test-Path $ps32)) {
-      Info 'Trying again with the 32-bit database driver...'
+    $code = $LASTEXITCODE
+    if ($code -eq 3 -and (Test-Path $ps32)) {   # no 64-bit Access driver: the attendance program's 32-bit one usually exists
       & $ps32 -NoProfile -ExecutionPolicy Bypass -File $import -Mdb $Mdb
+      $code = $LASTEXITCODE
     }
-    if ($LASTEXITCODE -ne 0) { Write-Host '   Could not import employees. Add them on the admin page instead.' -ForegroundColor Yellow }
-  } else {
-    Info 'Skipped. Add employees on the admin page, or run setup again to import them.'
+    if ($code -eq 0) { break }
+    if ($code -eq 3) {
+      Write-Host '   No Access database driver on this PC. Install "Microsoft Access Database Engine", or add employees on the admin page.' -ForegroundColor Yellow
+      break
+    }
+    $Mdb = (Read-Host '   Type another database path, or press Enter to skip').Trim().Trim('"')
+    while ($Mdb -and -not (Test-Path -LiteralPath $Mdb)) {
+      Write-Host "   Not found: $Mdb" -ForegroundColor Yellow
+      $Mdb = (Read-Host '   Type another path, or press Enter to skip').Trim().Trim('"')
+    }
   }
+  if (-not $Mdb) { Info 'No employees imported. Add them on the admin page, or run setup again to import them.' }
+  Remove-Item Env:\LAB_NODE -ErrorAction SilentlyContinue
 
   # ---------- 7. firewall ----------
   Step 'Firewall'
@@ -344,7 +357,12 @@ try {
 
   # ---------- 8. background server ----------
   Step 'Server'
-  $action = New-ScheduledTaskAction -Execute $node -Argument "--disable-warning=ExperimentalWarning `"$(Join-Path $root 'src\index.js')`"" -WorkingDirectory $root
+  # The server's own messages go to logs\server.log (kept small: the old one is renamed past 5 MB).
+  $serverLog = Join-Path $root 'logs\server.log'
+  if ((Test-Path $serverLog) -and (Get-Item $serverLog).Length -gt 5MB) { Move-Item $serverLog "$serverLog.old" -Force }
+  $entry = Join-Path $root 'src\index.js'
+  $cmdLine = "/c `"`"$node`" --disable-warning=ExperimentalWarning `"$entry`" >> `"$serverLog`" 2>&1`""
+  $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument $cmdLine -WorkingDirectory $root
   $trigger = New-ScheduledTaskTrigger -AtStartup
   $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
@@ -357,8 +375,20 @@ try {
     Start-Sleep -Seconds 1
     try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1', $Port); $c.Close(); $up = $true } catch { }
   }
-  if (-not $up) { Fail "The server did not start. See the newest file in $(Join-Path $root 'logs')." }
+  function Show-ServerLog {
+    if (Test-Path $serverLog) {
+      Write-Host '   Last lines of logs\server.log:'
+      Get-Content $serverLog -Tail 15 | ForEach-Object { Write-Host "     $_" }
+    }
+  }
+  if (-not $up) { Show-ServerLog; Fail 'The server did not start (see the lines above).' }
   Ok 'Running, and starts automatically with Windows.'
+
+  $nodeIds = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($entry) } | ForEach-Object { $_.ProcessId })
+  $udp = @(Get-NetUDPEndpoint -LocalPort 4370 -ErrorAction SilentlyContinue | Where-Object { $nodeIds -contains $_.OwningProcess })
+  $tcp = @(Get-NetTCPConnection -State Listen -LocalPort 4370 -ErrorAction SilentlyContinue | Where-Object { $nodeIds -contains $_.OwningProcess })
+  if ($udp.Count -and $tcp.Count) { Ok 'Device port 4370 is open (UDP and TCP).' }
+  else { Show-ServerLog; Fail 'The server is not listening on port 4370 (see the lines above).' }
 
   $base = if ($Port -eq 443) { "https://$hostName" } else { "https://${hostName}:$Port" }
   Write-Host ''
