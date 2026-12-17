@@ -10,7 +10,7 @@
 #      for the IP address (phones install it once).
 #   4. Writes the web settings into config.json.
 #   5. Asks for the admin password (first time only).
-#   6. Imports employees from the attendance program's database if it finds one (or -Mdb path).
+#   6. Imports employees from the attendance program's database (asks for the path; default \\server\Share\ATTBACKUP.MDB).
 #   7. Opens the firewall for the app and the attendance program.
 #   8. Runs the server in the background, starting automatically with Windows.
 #
@@ -18,7 +18,7 @@
 #   -Ip 192.168.1.10          use this address instead of detecting it
 #   -LabNetwork 192.168.1.0/24  phones' network, if different from this PC's network
 #   -Port 443                 web port (default: 443 if free, otherwise 8443)
-#   -Mdb "C:\...\att2000.mdb" attendance database to import employees from
+#   -Mdb "\\server\Share\ATTBACKUP.MDB"  attendance database to import employees from (skips the question)
 #   -Domain attendance.example.com   use your own domain with a free Let's Encrypt certificate
 #   -CloudflareToken xxx      (with -Domain) the domain is at Cloudflare: DNS records and renewals are automatic
 #   -NoDomain                 use the IP address and the lab certificate, without asking about a domain
@@ -309,15 +309,15 @@ try {
 
   # ---------- 6. employees ----------
   Step 'Employees'
+  $defaultMdb = '\\server\Share\ATTBACKUP.MDB'
   if (-not $Mdb) {
-    $found = @()
-    foreach ($base in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, 'C:\')) {
-      if ($base -and (Test-Path $base)) {
-        $found += Get-ChildItem -Path $base -Directory -ErrorAction SilentlyContinue |
-          ForEach-Object { Join-Path $_.FullName 'att2000.mdb' } | Where-Object { Test-Path $_ }
-      }
-    }
-    if ($found.Count -gt 0) { $Mdb = $found[0] }
+    Info "Employees (numbers and names) are copied from the attendance program's database."
+    $answer = (Read-Host "   Database path (Enter = $defaultMdb, or type skip)").Trim().Trim('"')
+    if (-not $answer) { $Mdb = $defaultMdb } elseif ($answer -ne 'skip') { $Mdb = $answer }
+  }
+  while ($Mdb -and -not (Test-Path -LiteralPath $Mdb)) {
+    Write-Host "   Not found: $Mdb" -ForegroundColor Yellow
+    $Mdb = (Read-Host '   Type another path, or press Enter to skip').Trim().Trim('"')
   }
   if ($Mdb) {
     Info "Importing from $Mdb"
@@ -331,7 +331,7 @@ try {
     }
     if ($LASTEXITCODE -ne 0) { Write-Host '   Could not import employees. Add them on the admin page instead.' -ForegroundColor Yellow }
   } else {
-    Info 'No attendance database found here. Add employees on the admin page, or run setup with -Mdb "path\att2000.mdb".'
+    Info 'Skipped. Add employees on the admin page, or run setup again to import them.'
   }
 
   # ---------- 7. firewall ----------

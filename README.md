@@ -104,7 +104,7 @@ The setup asks for administrator rights, then:
 3. gets an https certificate (see below),
 4. writes `config.json`,
 5. asks for the admin password the first time,
-6. imports employees from `att2000.mdb` if it finds it in Program Files (or `-Mdb "path"`),
+6. asks for the attendance database to import employees from (Enter = `\\server\Share\ATTBACKUP.MDB`, or `-Mdb "path"`),
 7. opens the firewall (TCP 443 or 8443, TCP+UDP 4370),
 8. runs the server in the background as a Windows task that starts with the PC and restarts it if it stops,
 
