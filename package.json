@@ -1,0 +1,17 @@
+{
+  "name": "zk-attendance-bridge",
+  "version": "0.1.0",
+  "description": "Pretends to be a ZKTeco attendance terminal (port 4370) so existing attendance software can download punches recorded by phones.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "punch": "node --disable-warning=ExperimentalWarning scripts/punch.js",
+    "admin-password": "node --disable-warning=ExperimentalWarning scripts/admin-password.js",
+    "icons": "node scripts/make-icons.js",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\""
+  }
+}

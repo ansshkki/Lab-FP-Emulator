@@ -1,0 +1,66 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { encodeZkTime, decodeZkTime, parseLocal, formatLocal } from '../src/zk/time.js';
+import { buildPacket, parsePacket, TcpFramer, wrapTcp } from '../src/zk/packet.js';
+import { makeCommKey, checkCommKey } from '../src/zk/commkey.js';
+import { encodeAttRecord } from '../src/zk/records.js';
+
+test('time encoding round-trips', () => {
+  for (const s of ['2000-01-01 00:00:00', '2026-12-17 08:01:59', '2099-12-31 23:59:59', '2024-02-29 12:30:00']) {
+    assert.equal(formatLocal(decodeZkTime(encodeZkTime(parseLocal(s)))), s);
+  }
+  assert.equal(encodeZkTime(parseLocal('2000-01-01 00:00:00')), 0);
+});
+
+test('packets round-trip and checksums verify', () => {
+  const p = buildPacket(2000, 0x1234, 7, Buffer.from('abc'));
+  const r = parsePacket(p);
+  assert.equal(r.command, 2000);
+  assert.equal(r.sessionId, 0x1234);
+  assert.equal(r.replyId, 7);
+  assert.equal(r.data.toString(), 'abc');
+  assert.ok(r.checksumOk);
+  p[9] ^= 1;
+  assert.equal(parsePacket(p).checksumOk, false);
+});
+
+test('accepts the checksum pyzk sends (computed over reply id - 1)', () => {
+  // pyzk _ZK__create_header(11, b"~SerialNumber\x00", 11621, 4)
+  const p = Buffer.from('0b008789652d05007e53657269616c4e756d62657200', 'hex');
+  assert.ok(parsePacket(p).checksumOk);
+});
+
+test('TCP framer handles split and joined frames', () => {
+  const a = wrapTcp(buildPacket(1000, 0, 1));
+  const b = wrapTcp(buildPacket(11, 5, 2, Buffer.from('~SerialNumber\0')));
+  const all = Buffer.concat([a, b]);
+  const f = new TcpFramer();
+  assert.equal(f.push(all.subarray(0, 5)).packets.length, 0);
+  const { packets } = f.push(all.subarray(5));
+  assert.equal(packets.length, 2);
+  assert.equal(parsePacket(packets[1]).command, 11);
+});
+
+test('comm key matches pyzk and rejects wrong keys', () => {
+  // expected values computed with pyzk's make_commkey(key, 4321, 77)
+  const pyzk = { 0: '1e024d16', 1: '1e824d16', 1234: '3e494d16', 999999: '5dfe4d06' };
+  for (const [key, hex] of Object.entries(pyzk)) {
+    const k = makeCommKey(Number(key), 4321, 77);
+    assert.equal(k.toString('hex'), hex);
+    assert.ok(checkCommKey(k, Number(key), 4321));
+    assert.ok(!checkCommKey(k, Number(key) + 1, 4321));
+    // The protocol overwrites the lowest session byte with the ticks byte,
+    // so only the high session byte is protected.
+    assert.ok(!checkCommKey(k, Number(key), 4321 + 256));
+  }
+});
+
+test('40-byte record puts fields where pyzk reads them', () => {
+  const b = encodeAttRecord({ uid: 3, enrollNo: '101', time: '2026-12-17 08:00:00', state: 1, verify: 15 }, 40);
+  assert.equal(b.length, 40);
+  assert.equal(b.readUInt16LE(0), 3);
+  assert.equal(b.subarray(2, 26).toString('latin1').replace(/\0+$/, ''), '101');
+  assert.equal(b[26], 15);
+  assert.equal(formatLocal(decodeZkTime(b.readUInt32LE(27))), '2026-12-17 08:00:00');
+  assert.equal(b[31], 1);
+});

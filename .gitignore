@@ -1,0 +1,7 @@
+# Created on each server by setup.ps1 - never publish
+config.json
+certs/
+data/
+logs/
+public/ca/*.crt
+node_modules/

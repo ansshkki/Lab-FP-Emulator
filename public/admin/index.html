@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Attendance admin</title>
+  <link rel="icon" href="/app/icons/icon-192.png">
+  <link rel="stylesheet" href="admin.css">
+  <script type="module" src="admin.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <strong id="lab-name">Lab Attendance</strong> <span class="muted">admin</span>
+    <nav id="tabs" hidden>
+      <button data-tab="employees" class="tab active">Employees</button>
+      <button data-tab="punches" class="tab">Punches</button>
+    </nav>
+    <button id="btn-logout" class="btn small" hidden>Log out</button>
+  </header>
+
+  <main>
+    <section id="login" hidden>
+      <form id="form-login" class="card narrow">
+        <h1>Admin login</h1>
+        <label>Password <input type="password" id="password" autocomplete="current-password" required></label>
+        <button class="btn primary" type="submit">Log in</button>
+        <p class="error" id="login-error" hidden></p>
+      </form>
+    </section>
+
+    <section id="tab-employees" class="tab-page" hidden>
+      <div class="row">
+        <input type="search" id="filter" placeholder="Search by number or name" aria-label="Search employees">
+        <span class="muted" id="emp-count"></span>
+      </div>
+      <details class="card" id="add-box">
+        <summary>Add or update employees</summary>
+        <p class="muted">One per line: enrollment number, then name. Use the same numbers as in the attendance program.</p>
+        <textarea id="emp-text" rows="6" placeholder="101, First employee&#10;102, Second employee"></textarea>
+        <button class="btn primary" id="btn-save-emps">Save</button>
+        <span class="muted" id="save-result"></span>
+      </details>
+      <table class="grid">
+        <thead><tr><th>No.</th><th>Name</th><th>Phone</th><th>Last punch</th><th></th></tr></thead>
+        <tbody id="emp-rows"></tbody>
+      </table>
+    </section>
+
+    <section id="tab-punches" class="tab-page" hidden>
+      <p class="muted">Latest 300 punches from all sources. Phone punches are served to the attendance program as device
+        number <span id="machine-no">2</span>; "cleared" means the program has downloaded them and cleared the device.</p>
+      <table class="grid">
+        <thead><tr><th>Time</th><th>No.</th><th>Name</th><th>Source</th><th>Program</th></tr></thead>
+        <tbody id="punch-rows"></tbody>
+      </table>
+    </section>
+
+  </main>
+
+  <dialog id="code-dialog">
+    <h2>Registration code for <span id="code-name"></span></h2>
+    <p class="big-code" id="code-value"></p>
+    <p>On the employee's phone: open the <strong>Attendance</strong> app and enter this code.
+      Valid until <strong id="code-until"></strong>, once.</p>
+    <p class="muted">The phone must be on the lab Wi-Fi. Registering a new phone replaces the employee's old one.</p>
+    <form method="dialog"><button class="btn primary">Close</button></form>
+  </dialog>
+</body>
+</html>
