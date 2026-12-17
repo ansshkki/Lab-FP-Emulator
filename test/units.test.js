@@ -24,10 +24,13 @@ test('packets round-trip and checksums verify', () => {
   assert.equal(parsePacket(p).checksumOk, false);
 });
 
-test('accepts the checksum pyzk sends (computed over reply id - 1)', () => {
+test('checksum matches real devices and clients', () => {
+  // The connect packet as it appears in captures of real sessions.
+  assert.equal(buildPacket(1000, 0, 0).toString('hex'), 'e80317fc00000000');
   // pyzk _ZK__create_header(11, b"~SerialNumber\x00", 11621, 4)
   const p = Buffer.from('0b008789652d05007e53657269616c4e756d62657200', 'hex');
   assert.ok(parsePacket(p).checksumOk);
+  assert.equal(buildPacket(11, 11621, 5, Buffer.from('~SerialNumber\0')).toString('hex'), p.toString('hex'));
 });
 
 test('TCP framer handles split and joined frames', () => {

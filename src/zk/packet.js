@@ -3,21 +3,17 @@
 // Over TCP each packet is wrapped in: 50 50 82 7d | payload length u32.
 
 export const TCP_MAGIC = Buffer.from([0x50, 0x50, 0x82, 0x7d]);
-const USHRT_MAX = 65535;
 
-// Same checksum as pyzk and node-zklib, which real terminals accept.
+// The standard one's-complement checksum (as in IP/TCP): 16-bit little-endian words summed with end-around
+// carry, then inverted. The connect packet e8 03 .. .. 00 00 00 00 gets 17 fc, as in every capture of a real
+// session. The attendance program's SDK checks it on replies and ignores replies where it is wrong.
 export function checksum(buf) {
   let sum = 0;
   let i = 0;
-  for (; i + 1 < buf.length; i += 2) {
-    sum += buf.readUInt16LE(i);
-    sum %= USHRT_MAX;
-  }
-  if (i < buf.length) {
-    sum += buf[i];
-    sum %= USHRT_MAX;
-  }
-  return USHRT_MAX - sum - 1;
+  for (; i + 1 < buf.length; i += 2) sum += buf.readUInt16LE(i);
+  if (i < buf.length) sum += buf[i];
+  while (sum > 0xffff) sum = (sum & 0xffff) + (sum >>> 16);
+  return ~sum & 0xffff;
 }
 
 export function buildPacket(command, sessionId, replyId, data = Buffer.alloc(0)) {
@@ -40,12 +36,7 @@ export function parsePacket(buf) {
   const data = buf.subarray(8);
   const copy = Buffer.from(buf);
   copy.writeUInt16LE(0, 2);
-  let checksumOk = checksum(copy) === sum;
-  if (!checksumOk) {
-    // pyzk (and maybe other clients) compute the checksum before incrementing the reply id.
-    copy.writeUInt16LE((replyId + 0xffff - 1) % 0xffff, 6);
-    checksumOk = checksum(copy) === sum;
-  }
+  const checksumOk = checksum(copy) === sum;
   return { command, checksum: sum, checksumOk, sessionId, replyId, data };
 }
 
