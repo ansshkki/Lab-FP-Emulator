@@ -67,3 +67,27 @@ test('40-byte record puts fields where pyzk reads them', () => {
   assert.equal(formatLocal(decodeZkTime(b.readUInt32LE(27))), '2026-12-17 08:00:00');
   assert.equal(b[31], 1);
 });
+
+test("attendance download the way the Windows attendance program asks for it", async () => {
+  const { Device } = await import('../src/zk/device.js');
+  const { resolveProfile } = await import('../src/zk/profiles.js');
+  const { CMD, FCT } = await import('../src/zk/constants.js');
+  const punch = { enrollNo: '101', time: '2026-12-18 01:07:38', state: 0, verify: 1, workcode: 0 };
+  const store = { activePunches: () => [punch], employees: () => [] };
+  const device = new Device({ profile: resolveProfile({ profile: 'tft' }), config: {}, store, log: null });
+  const wrrq = (sub, fct) => {
+    const d = Buffer.alloc(11);
+    d[0] = 1;
+    d.writeUInt16LE(sub, 1);
+    d.writeInt32LE(fct, 3);
+    return { command: CMD.DATA_WRRQ, sessionId: 0, replyId: 0, data: d };
+  };
+  for (const [sub, fct] of [[CMD.ATTLOG_RRQ, 0], [CMD.DB_RRQ, FCT.ATTLOG]]) {
+    // Over TCP the table comes straight back as CMD_DATA: size u32, then one 40-byte record.
+    const [r] = device.newSession('tcp', 'x').handle(wrrq(sub, fct));
+    assert.equal(r.command, CMD.DATA, `table ${sub} fct ${fct}`);
+    assert.equal(r.data.readUInt32LE(0), 40);
+    assert.equal(r.data.length, 44);
+    assert.equal(r.data.subarray(6, 9).toString(), '101'); // user id starts at byte 2 of the record
+  }
+});

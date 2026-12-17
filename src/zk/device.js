@@ -139,7 +139,8 @@ class Session {
         const { table, what, flag } = this.buildTable(sub, fct, ext);
         this.buffer = table;
         const note = `prepare ${what}: ${table.length} bytes (table ${cmdName(sub)}, fct ${fct}, ext ${ext})`;
-        if (p.directDataMax > 0 && table.length <= p.directDataMax) {
+        const directMax = this.transport === 'tcp' ? p.directDataMaxTcp : p.directDataMaxUdp;
+        if (directMax > 0 && table.length <= directMax) {
           return [{ command: CMD.DATA, data: table, note: note + ', sent directly', flag }];
         }
         const r = Buffer.alloc(9);
@@ -208,11 +209,12 @@ class Session {
 
   buildTable(sub, fct, ext) {
     const p = this.d.profile;
-    if (sub === CMD.ATTLOG_RRQ) {
+    // Attendance: ATTLOG_RRQ, or the older DB_RRQ with fct ATTLOG.
+    if (sub === CMD.ATTLOG_RRQ || (sub === CMD.DB_RRQ && fct === FCT.ATTLOG)) {
       const punches = this.d.punches();
       return { table: encodeAttLog(punches, p.attlogFormat), what: `${punches.length} punches (${p.attlogFormat}-byte)` };
     }
-    if (sub === CMD.USERTEMP_RRQ && fct === FCT.USER) {
+    if ((sub === CMD.USERTEMP_RRQ || sub === CMD.DB_RRQ) && fct === FCT.USER) {
       const users = this.d.users();
       return { table: encodeUsers(users, p.userFormat), what: `${users.length} users (${p.userFormat}-byte)` };
     }

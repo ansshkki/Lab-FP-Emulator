@@ -5,7 +5,11 @@ const common = {
   caps: { users: 3000, fingers: 3000, records: 100000, faces: 0 },
   pinWidth: 9,
   dataChunkUdp: 1024, // bytes of table data per UDP packet
-  directDataMax: 0, // tables up to this size are sent straight away instead of buffered (0 = always buffered)
+  // Tables up to this size are sent straight back in the reply to DATA_WRRQ (as CMD_DATA) instead of being
+  // prepared for DATA_RDY reads. The attendance program's SDK never reads a prepared buffer over TCP, so TCP
+  // always sends directly; UDP does so when it fits in one packet.
+  directDataMaxTcp: 64 * 1024 * 1024,
+  directDataMaxUdp: 1024,
 };
 
 export const PROFILES = {
