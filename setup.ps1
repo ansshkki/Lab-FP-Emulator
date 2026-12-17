@@ -4,7 +4,7 @@
 #   or in PowerShell:  powershell -ExecutionPolicy Bypass -File .\setup.ps1
 #
 # What it does (safe to run again at any time, e.g. after the PC's IP address changes):
-#   1. Installs Node.js if it is missing (winget).
+#   1. Installs Node.js if it is missing (official installer from nodejs.org, checksum verified).
 #   2. Finds this PC's lab network address.
 #   3. Gets an https certificate: from Let's Encrypt for your own domain (-Domain), or a lab certificate
 #      for the IP address (phones install it once).
@@ -44,6 +44,10 @@ function Info($text) { Write-Host "   $text" }
 function Fail($text) {
   Write-Host ''
   Write-Host "SETUP STOPPED: $text" -ForegroundColor Red
+  if ($script:setupLog) {
+    Write-Host "Everything shown here is saved in $script:setupLog"
+    try { Stop-Transcript | Out-Null } catch { }
+  }
   Read-Host 'Press Enter to close'
   exit 1
 }
@@ -60,6 +64,13 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
   exit
 }
 Set-Location $root
+
+# Keep a copy of everything this window shows, to find out what went wrong if setup stops.
+$logDir = Join-Path $root 'logs'
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+$script:setupLog = Join-Path $logDir ('setup-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+try { Start-Transcript -Path $script:setupLog | Out-Null } catch { $script:setupLog = $null }
+Write-Host "Lab Attendance setup  (PowerShell $($PSVersionTable.PSVersion), $([Environment]::OSVersion.VersionString))"
 
 function Stop-LabServer {
   if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
@@ -86,35 +97,59 @@ if ($Remove) {
 try {
   # ---------- 1. Node.js ----------
   Step 'Node.js'
-  function Find-Node {
-    $c = Get-Command node.exe -ErrorAction SilentlyContinue
-    if ($c) { return $c.Source }
-    foreach ($p in @("$env:ProgramFiles\nodejs\node.exe", "${env:ProgramFiles(x86)}\nodejs\node.exe")) { if (Test-Path $p) { return $p } }
-    return $null
-  }
   function Node-Ok($path) {
-    if (-not $path) { return $false }
-    $v = (& $path --version) -replace '^v', ''
-    $parts = $v.Split('.')
-    $major = [int]$parts[0]; $minor = [int]$parts[1]
+    if (-not $path -or -not (Test-Path $path)) { return $false }
+    try { $v = ((& $path --version) | Out-String).Trim() -replace '^v', '' } catch { return $false }
+    if ($v -notmatch '^(\d+)\.(\d+)\.') { return $false }
+    $major = [int]$Matches[1]; $minor = [int]$Matches[2]
     return ($major -gt 22) -or ($major -eq 22 -and $minor -ge 13)
   }
-  $node = Find-Node
-  if (-not (Node-Ok $node)) {
-    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
-      Fail 'Node.js 22.13 or newer is needed. Install the LTS version from https://nodejs.org and run setup again.'
+  # The first Node.js new enough: the standard install folder first, then whatever is on PATH.
+  function Find-Node {
+    $candidates = @("$env:ProgramFiles\nodejs\node.exe", "${env:ProgramFiles(x86)}\nodejs\node.exe")
+    $candidates += @(Get-Command node.exe -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
+    foreach ($c in $candidates) { if ($c -and (Node-Ok $c)) { return $c } }
+    return $null
+  }
+  # Downloads the current LTS installer from nodejs.org, checks it against the published SHA-256, installs it.
+  function Install-Node {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $oldProgress = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
+    try {
+      $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'arm64' } elseif ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'x86' }
+      $index = Invoke-RestMethod -UseBasicParsing -Uri 'https://nodejs.org/dist/index.json'
+      $release = $index | Where-Object { $_.lts -and ($_.files -contains "win-$arch-msi") } | Select-Object -First 1
+      if (-not $release) { throw "No Node.js LTS installer found for $arch." }
+      $name = "node-$($release.version)-$arch.msi"
+      $msi = Join-Path $env:TEMP $name
+      Info "Downloading $name from nodejs.org..."
+      Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/$($release.version)/$name" -OutFile $msi
+      $sums = (Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/$($release.version)/SHASUMS256.txt").Content
+      if ($sums -is [byte[]]) { $sums = [Text.Encoding]::ASCII.GetString($sums) }
+      $line = ($sums -split "`n") | Where-Object { $_.Trim().EndsWith(" $name") } | Select-Object -First 1
+      if (-not $line) { throw "No checksum published for $name." }
+      $expected = ($line.Trim() -split '\s+')[0]
+      $actual = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash
+      if ($actual -ne $expected.ToUpper()) { Remove-Item -LiteralPath $msi -Force; throw 'The downloaded installer is damaged (checksum mismatch). Run setup again.' }
+      Info 'Installing (about a minute)...'
+      $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru
+      Remove-Item -LiteralPath $msi -Force -ErrorAction SilentlyContinue
+      if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "The Node.js installer failed (code $($p.ExitCode))." }
+    } finally {
+      $ProgressPreference = $oldProgress
     }
-    Info 'Installing Node.js LTS (this takes a minute)...'
-    winget install --id OpenJS.NodeJS.LTS -e --silent --accept-source-agreements --accept-package-agreements | Out-Host
     $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+  }
+
+  $node = Find-Node
+  if (-not $node) {
+    Info 'Node.js 22.13 or newer is not installed.'
+    try { Install-Node } catch { Fail "Could not install Node.js: $($_.Exception.Message) You can install the LTS version from https://nodejs.org yourself, then run setup again." }
     $node = Find-Node
-    if (-not (Node-Ok $node)) { Fail 'Node.js could not be installed. Install the LTS version from https://nodejs.org and run setup again.' }
+    if (-not $node) { Fail 'Node.js was installed but cannot be found. Restart the PC and run setup again.' }
   }
-  Ok "Node.js $(& $node --version) at $node"
-  $npm = Join-Path (Split-Path $node) 'npm.cmd'
-  if ((Test-Path (Join-Path $root 'package-lock.json')) -and (Test-Path $npm)) {
-    & $npm install --omit=dev --no-audit --no-fund --silent 2>&1 | Out-Null
-  }
+  $nodeVersion = ((& $node --version) | Out-String).Trim()
+  Ok "Node.js $nodeVersion at $node"
 
   # ---------- 2. network ----------
   Step 'Network'
@@ -343,6 +378,7 @@ try {
   }
   Write-Host '======================================='
   Start-Process "$base/admin/"
+  try { Stop-Transcript | Out-Null } catch { }
   Read-Host 'Press Enter to close'
 } catch {
   Fail $_.Exception.Message
