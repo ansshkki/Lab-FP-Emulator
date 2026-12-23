@@ -1,4 +1,6 @@
 // Admin page: employees, registration codes, phones, punches.
+import { historyView } from '/shared/history.js';
+
 const $ = (id) => document.getElementById(id);
 let overview = null;
 
@@ -12,7 +14,7 @@ async function api(path, body) {
     showLogin();
     throw new Error('login required');
   }
-  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  if (!res.ok) throw new Error(data.error || `خطأ ${res.status}`);
   return data;
 }
 
@@ -100,7 +102,12 @@ document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () 
 async function loadOverview() {
   overview = await api('/api/admin/overview');
   $('lab-name').textContent = overview.labName;
-  document.title = `${overview.labName} admin`;
+  document.title = `إدارة الدوام - ${overview.labName}`;
+  const s = overview.historySync;
+  $('sync-status').className = s && !s.ok ? 'error' : 'muted';
+  $('sync-status').textContent = !s
+    ? 'قاعدة بيانات برنامج الدوام غير موصولة، فيعرض السجل حركات التطبيق فقط. شغّل الإعداد من جديد لوصلها.'
+    : s.ok ? `آخر قراءة لقاعدة بيانات برنامج الدوام: ${short(s.at)}` : `تعذّرت قراءة قاعدة بيانات برنامج الدوام (${short(s.at)}): ${s.error}`;
   renderEmployees();
 }
 
@@ -110,14 +117,14 @@ function renderEmployees() {
   const tbody = $('emp-rows');
   tbody.replaceChildren();
   const withPhone = overview.employees.filter((e) => e.deviceId).length;
-  $('emp-count').textContent = `${overview.employees.length} employees, ${withPhone} with a registered phone`;
-  if (!rows.length) return emptyRow(tbody, 5, overview.employees.length ? 'No match.' : 'No employees yet. Add them above.');
+  $('emp-count').textContent = `عدد الموظفين: ${overview.employees.length}، منهم ${withPhone} بهاتف مسجّل`;
+  if (!rows.length) return emptyRow(tbody, 5, overview.employees.length ? 'لا نتائج.' : 'لا يوجد موظفون بعد. أضفهم من الأعلى.');
   for (const e of rows) {
     const phone = e.deviceId
-      ? { nodes: [tag(e.deviceLabel || 'phone', 'phone'), ` since ${short(e.deviceSince).slice(0, 10)}`] }
-      : { nodes: [tag('none')] };
-    const actions = [button('Registration code', 'primary', () => newCode(e))];
-    if (e.deviceId) actions.push(button('Remove phone', 'danger', () => removePhone(e)));
+      ? { nodes: [tag(e.deviceLabel || 'هاتف', 'phone'), ` منذ ${short(e.deviceSince).slice(0, 10)}`] }
+      : { nodes: [tag('لا يوجد')] };
+    const actions = [button('سجل الدوام', '', () => openHistory(e)), button('رمز تسجيل', 'primary', () => newCode(e))];
+    if (e.deviceId) actions.push(button('إلغاء الهاتف', 'danger', () => removePhone(e)));
     tbody.append(tr([{ text: e.enrollNo, className: 'num' }, e.name, phone, { text: short(e.lastPunch), className: 'num' }, { nodes: actions, className: 'actions' }]));
   }
 }
@@ -128,7 +135,7 @@ $('btn-save-emps').addEventListener('click', async () => {
   if (!text.trim()) return;
   try {
     const r = await api('/api/admin/employees', { text });
-    $('save-result').textContent = `${r.saved} saved.${r.errors.length ? ` Not understood: ${r.errors.join(' | ')}` : ''}`;
+    $('save-result').textContent = `تم حفظ ${r.saved}.${r.errors.length ? ` أسطر غير مفهومة: ${r.errors.join(' | ')}` : ''}`;
     if (!r.errors.length) $('emp-text').value = '';
     await loadOverview();
   } catch (err) {
@@ -136,13 +143,22 @@ $('btn-save-emps').addEventListener('click', async () => {
   }
 });
 
+function openHistory(e) {
+  $('history-name').textContent = `${e.name || 'موظف'} (${e.enrollNo})`;
+  historyView($('history'), (month) => {
+    const d = new Date();
+    return api('/api/admin/history', { enrollNo: e.enrollNo, month: month ?? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` });
+  });
+  $('history-dialog').showModal();
+}
+
 async function newCode(e) {
-  if (e.deviceId && !confirm(`${e.name || e.enrollNo} already has a registered phone. A new registration will replace it. Continue?`)) return;
+  if (e.deviceId && !confirm(`لدى ${e.name || e.enrollNo} هاتف مسجّل، وسيُلغى عند تسجيل هاتف جديد. هل تريد المتابعة؟`)) return;
   try {
     const r = await api('/api/admin/codes', { enrollNo: e.enrollNo });
-    $('code-name').textContent = r.name || `#${r.enrollNo}`;
+    $('code-name').textContent = r.name || `الموظف ${r.enrollNo}`;
     $('code-value').textContent = `${r.code.slice(0, 3)} ${r.code.slice(3)}`;
-    $('code-until').textContent = new Date(r.expiresMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    $('code-until').textContent = new Date(r.expiresMs).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
     $('code-dialog').showModal();
   } catch (err) {
     alert(err.message);
@@ -151,7 +167,7 @@ async function newCode(e) {
 $('code-dialog').addEventListener('close', () => loadOverview());
 
 async function removePhone(e) {
-  if (!confirm(`Remove the registered phone of ${e.name || e.enrollNo}? They will not be able to punch from it until registered again.`)) return;
+  if (!confirm(`إلغاء الهاتف المسجّل باسم ${e.name || e.enrollNo}؟ لن يتمكن من تسجيل الدوام منه قبل تسجيله من جديد.`)) return;
   try {
     await api('/api/admin/devices/revoke', { deviceId: e.deviceId });
     await loadOverview();
@@ -166,14 +182,15 @@ async function loadPunches() {
   const { punches } = await api('/api/admin/punches');
   const tbody = $('punch-rows');
   tbody.replaceChildren();
-  if (!punches.length) return emptyRow(tbody, 5, 'No punches yet.');
+  if (!punches.length) return emptyRow(tbody, 6, 'لا توجد حركات بعد.');
   for (const p of punches) {
     tbody.append(tr([
       { text: p.time, className: 'num' },
       { text: p.enrollNo, className: 'num' },
       p.name,
-      { nodes: [tag(p.source, p.source === 'phone' ? 'phone' : '')] },
-      p.clearedAt ? `cleared ${short(p.clearedAt)}` : 'available',
+      p.state === 1 ? 'خروج' : p.state === 0 ? 'دخول' : `حالة ${p.state}`,
+      { nodes: [tag(p.source === 'phone' ? 'التطبيق' : p.source, p.source === 'phone' ? 'phone' : '')] },
+      p.clearedAt ? `مُسحت ${short(p.clearedAt)}` : 'جاهزة للتنزيل',
     ]));
   }
 }

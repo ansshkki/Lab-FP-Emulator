@@ -1,78 +1,109 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f766e">
+  <meta name="theme-color" content="#ffffff">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Attendance">
+  <meta name="apple-mobile-web-app-title" content="دوام الخطيب">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <title>Lab Attendance</title>
+  <title>مخبر الخطيب</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preload" href="../shared/fonts/cairo-arabic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../shared/theme.css">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="../shared/history.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
   <header class="top">
-    <span class="lab" id="lab-name">Lab Attendance</span>
+    <img src="../shared/logo.svg" alt="" width="58" height="40">
+    <span class="lab" id="lab-name">مخبر الخطيب</span>
     <span class="net" id="net" hidden></span>
   </header>
 
   <main>
     <!-- Starting up -->
     <section id="view-loading" class="view center">
-      <div class="spinner" aria-label="Loading"></div>
+      <div class="spinner" aria-label="جارٍ التحميل"></div>
     </section>
 
-    <!-- iPhone: must be added to the Home Screen first (the installed app has its own storage) -->
+    <!-- Not installed yet: the installed app has its own storage, so install before registering -->
     <section id="view-install" class="view" hidden>
-      <h1>Add the app to your Home Screen</h1>
-      <p class="lead">You only need to do this once.</p>
+      <h1>أضف التطبيق إلى الشاشة الرئيسية</h1>
+      <p class="lead">مرة واحدة فقط، ثم تفتحه مثل أي تطبيق.</p>
       <ol class="steps" id="install-ios" hidden>
-        <li>Tap the <strong>Share</strong> button <span class="ico" aria-hidden="true">⬆︎</span> at the bottom of Safari.</li>
-        <li>Choose <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</li>
-        <li>Open <strong>Attendance</strong> from your Home Screen.</li>
+        <li>اضغط زر المشاركة
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/></svg>
+          في متصفح Safari.</li>
+        <li>اختر <strong>إضافة إلى الشاشة الرئيسية</strong>، ثم <strong>إضافة</strong>.</li>
+        <li>افتح التطبيق من الشاشة الرئيسية.</li>
       </ol>
       <div id="install-android" hidden>
-        <button class="btn primary wide" id="btn-install" hidden>Install the app</button>
-        <ol class="steps" id="install-android-steps">
-          <li>Open the browser menu <span class="ico" aria-hidden="true">⋮</span>.</li>
-          <li>Choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>
-          <li>Open <strong>Attendance</strong> from your Home Screen.</li>
+        <button class="btn primary wide" id="btn-install" hidden>تثبيت التطبيق</button>
+        <ol class="steps">
+          <li>افتح قائمة المتصفح <strong aria-hidden="true">⋮</strong></li>
+          <li>اختر <strong>تثبيت التطبيق</strong> أو <strong>إضافة إلى الشاشة الرئيسية</strong>.</li>
+          <li>افتح التطبيق من الشاشة الرئيسية.</li>
         </ol>
-        <button class="btn link" id="btn-skip-install">Continue in the browser</button>
       </div>
+      <button class="btn wide" id="btn-skip-install">المتابعة من المتصفح</button>
+      <p class="hint" id="ios-note" hidden>من المتصفح: إذا لم تفتح التطبيق لأكثر من أسبوع، فقد يحذف الآيفون تسجيلك وتحتاج إلى رمز جديد من المسؤول. ولا يحدث ذلك عند إضافته إلى الشاشة الرئيسية.</p>
     </section>
 
     <!-- Registration step 1: code from the admin -->
     <section id="view-code" class="view" hidden>
-      <h1>Register this phone</h1>
-      <p class="lead">Ask the admin for your 6-digit code.</p>
+      <h1>تسجيل هذا الهاتف</h1>
+      <p class="lead">اطلب من المسؤول الرمز المكوّن من 6 أرقام.</p>
       <form id="form-code" autocomplete="off">
-        <input id="code" class="code-input" inputmode="numeric" pattern="[0-9 ]*" maxlength="7"
-               placeholder="000000" aria-label="Registration code" required>
-        <button class="btn primary wide" type="submit" id="btn-code">Next</button>
+        <input id="code" class="code-input" dir="ltr" inputmode="numeric" pattern="[0-9٠-٩ ]*" maxlength="7"
+               placeholder="000000" aria-label="رمز التسجيل" required>
+        <button class="btn primary wide" type="submit" id="btn-code">التالي</button>
       </form>
     </section>
 
     <!-- Registration step 2: confirm the name, then this phone is registered -->
     <section id="view-confirm" class="view" hidden>
-      <h1>Hello, <span id="reg-name"></span></h1>
-      <p class="lead">This phone will be registered to you. From now on, just open the app and tap Punch.</p>
-      <button class="btn primary wide" id="btn-register">Register this phone</button>
-      <button class="btn link" id="btn-register-back">Not you? Enter the code again</button>
+      <h1>أهلاً، <bdi id="reg-name"></bdi></h1>
+      <p class="lead">سيُسجَّل هذا الهاتف باسمك، وبعدها يكفي أن تفتح التطبيق لتسجيل دوامك.</p>
+      <button class="btn primary wide" id="btn-register">تسجيل الهاتف</button>
+      <button class="btn link" id="btn-register-back">لست أنت؟ أدخل الرمز مجدداً</button>
     </section>
 
     <!-- Daily use -->
     <section id="view-punch" class="view center" hidden>
-      <p class="who"><span id="emp-name"></span> <span class="muted" id="emp-no"></span></p>
+      <p class="who"><bdi id="emp-name"></bdi></p>
+      <p class="clock" id="clock" dir="ltr"></p>
+      <p class="today" id="today"></p>
       <button class="punch" id="btn-punch" aria-describedby="last-punch">
-        <span class="punch-label">Punch</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        تسجيل الدوام
       </button>
       <p class="last" id="last-punch"></p>
+      <button class="btn" id="btn-history">سجل دوامي</button>
+    </section>
+
+    <!-- Confirm: nothing is recorded before one of these is tapped -->
+    <section id="view-choose" class="view center" hidden>
+      <h1>ماذا تريد أن تسجّل؟</h1>
+      <p class="lead"><bdi id="choose-name"></bdi></p>
+      <div class="choices">
+        <button class="btn choice in" id="btn-in">دخول</button>
+        <button class="btn choice out" id="btn-out">خروج</button>
+        <button class="btn choice" id="btn-cancel">إلغاء</button>
+      </div>
+    </section>
+
+    <!-- Everything recorded for this employee, month by month -->
+    <section id="view-history" class="view" hidden>
+      <div class="view-head">
+        <h1>سجل دوامي</h1>
+        <button class="btn link" id="btn-history-back">رجوع</button>
+      </div>
+      <div id="history"></div>
     </section>
 
     <!-- Result -->
@@ -80,21 +111,22 @@
       <div class="done-mark" aria-hidden="true">
         <svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-16"/></svg>
       </div>
-      <h1 id="done-title">Punched</h1>
-      <p class="lead" id="done-time"></p>
-      <button class="btn wide" id="btn-done">OK</button>
+      <h1 id="done-title"></h1>
+      <p class="clock" id="done-time" dir="ltr"></p>
+      <p class="lead" id="done-note"></p>
+      <button class="btn wide" id="btn-done">تم</button>
     </section>
 
     <!-- This phone was removed by the admin -->
     <section id="view-revoked" class="view" hidden>
-      <h1>This phone is not registered</h1>
-      <p class="lead">It may have been replaced or removed by the admin. Ask the admin for a new code to register it again.</p>
-      <button class="btn primary wide" id="btn-reregister">Register again</button>
+      <h1>هذا الهاتف غير مسجّل</h1>
+      <p class="lead">ربما سُجّل هاتف آخر باسمك، أو ألغى المسؤول التسجيل. اطلب منه رمزاً جديداً.</p>
+      <button class="btn primary wide" id="btn-reregister">التسجيل من جديد</button>
     </section>
 
     <!-- Phone cannot do it -->
     <section id="view-unsupported" class="view" hidden>
-      <h1>This phone can't be used yet</h1>
+      <h1>لا يمكن استخدام هذا الهاتف بعد</h1>
       <p class="lead" id="unsupported-why"></p>
     </section>
 

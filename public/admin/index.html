@@ -1,70 +1,78 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>Attendance admin</title>
+  <title>إدارة الدوام</title>
   <link rel="icon" href="/app/icons/icon-192.png">
+  <link rel="stylesheet" href="/shared/theme.css">
   <link rel="stylesheet" href="admin.css">
+  <link rel="stylesheet" href="/shared/history.css">
   <script type="module" src="admin.js"></script>
 </head>
 <body>
   <header class="bar">
-    <strong id="lab-name">Lab Attendance</strong> <span class="muted">admin</span>
+    <img src="/shared/logo.svg" alt="" width="52" height="36">
+    <strong id="lab-name">مخبر الخطيب</strong> <span class="muted">إدارة الدوام</span>
     <nav id="tabs" hidden>
-      <button data-tab="employees" class="tab active">Employees</button>
-      <button data-tab="punches" class="tab">Punches</button>
+      <button data-tab="employees" class="tab active">الموظفون</button>
+      <button data-tab="punches" class="tab">الحركات</button>
     </nav>
-    <button id="btn-logout" class="btn small" hidden>Log out</button>
+    <button id="btn-logout" class="btn small" hidden>تسجيل الخروج</button>
   </header>
 
   <main>
     <section id="login" hidden>
       <form id="form-login" class="card narrow">
-        <h1>Admin login</h1>
-        <label>Password <input type="password" id="password" autocomplete="current-password" required></label>
-        <button class="btn primary" type="submit">Log in</button>
+        <h1>دخول المسؤول</h1>
+        <label>كلمة المرور <input type="password" id="password" autocomplete="current-password" required></label>
+        <button class="btn primary" type="submit">دخول</button>
         <p class="error" id="login-error" hidden></p>
       </form>
     </section>
 
     <section id="tab-employees" class="tab-page" hidden>
       <div class="row">
-        <input type="search" id="filter" placeholder="Search by number or name" aria-label="Search employees">
+        <input type="search" id="filter" placeholder="بحث بالاسم أو الرقم" aria-label="بحث عن موظف">
         <span class="muted" id="emp-count"></span>
       </div>
+      <p id="sync-status"></p>
       <details class="card" id="add-box">
-        <summary>Add or update employees</summary>
-        <p class="muted">One per line: enrollment number, then name. Use the same numbers as in the attendance program.</p>
-        <textarea id="emp-text" rows="6" placeholder="101, First employee&#10;102, Second employee"></textarea>
-        <button class="btn primary" id="btn-save-emps">Save</button>
+        <summary>إضافة موظفين أو تعديلهم</summary>
+        <p class="muted">كل موظف في سطر: الرقم ثم الاسم. استخدم الأرقام نفسها الموجودة في برنامج الدوام.</p>
+        <textarea id="emp-text" rows="6" placeholder="101, الموظف الأول&#10;102, الموظف الثاني"></textarea>
+        <button class="btn primary" id="btn-save-emps">حفظ</button>
         <span class="muted" id="save-result"></span>
       </details>
       <table class="grid">
-        <thead><tr><th>No.</th><th>Name</th><th>Phone</th><th>Last punch</th><th></th></tr></thead>
+        <thead><tr><th>الرقم</th><th>الاسم</th><th>الهاتف</th><th>آخر حركة</th><th></th></tr></thead>
         <tbody id="emp-rows"></tbody>
       </table>
     </section>
 
     <section id="tab-punches" class="tab-page" hidden>
-      <p class="muted">Latest 300 punches from all sources. Phone punches are served to the attendance program as device
-        number <span id="machine-no">2</span>; "cleared" means the program has downloaded them and cleared the device.</p>
+      <p class="muted">آخر 300 حركة. يستلمها برنامج الدوام من هذا السيرفر كأنه جهاز بصمة رقم 2.
+        «مُسحت» تعني أن البرنامج مسح سجلات الجهاز، وتبقى الحركات محفوظة هنا.</p>
       <table class="grid">
-        <thead><tr><th>Time</th><th>No.</th><th>Name</th><th>Source</th><th>Program</th></tr></thead>
+        <thead><tr><th>الوقت</th><th>الرقم</th><th>الاسم</th><th>النوع</th><th>المصدر</th><th>برنامج الدوام</th></tr></thead>
         <tbody id="punch-rows"></tbody>
       </table>
     </section>
 
   </main>
 
+  <dialog id="history-dialog">
+    <div class="row"><h2><bdi id="history-name"></bdi></h2><form method="dialog"><button class="btn">إغلاق</button></form></div>
+    <div id="history"></div>
+  </dialog>
+
   <dialog id="code-dialog">
-    <h2>Registration code for <span id="code-name"></span></h2>
-    <p class="big-code" id="code-value"></p>
-    <p>On the employee's phone: open the <strong>Attendance</strong> app and enter this code.
-      Valid until <strong id="code-until"></strong>, once.</p>
-    <p class="muted">The phone must be on the lab Wi-Fi. Registering a new phone replaces the employee's old one.</p>
-    <form method="dialog"><button class="btn primary">Close</button></form>
+    <h2>رمز تسجيل <bdi id="code-name"></bdi></h2>
+    <p class="big-code" dir="ltr" id="code-value"></p>
+    <p>يفتح الموظف التطبيق على هاتفه ويُدخل هذا الرمز. صالح حتى الساعة <strong id="code-until"></strong>، ولمرة واحدة.</p>
+    <p class="muted">يجب أن يكون الهاتف على شبكة واي فاي المخبر. وتسجيل هاتف جديد يلغي الهاتف القديم للموظف.</p>
+    <form method="dialog"><button class="btn primary">إغلاق</button></form>
   </dialog>
 </body>
 </html>

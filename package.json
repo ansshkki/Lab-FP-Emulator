@@ -11,7 +11,6 @@
     "start": "node --disable-warning=ExperimentalWarning src/index.js",
     "punch": "node --disable-warning=ExperimentalWarning scripts/punch.js",
     "admin-password": "node --disable-warning=ExperimentalWarning scripts/admin-password.js",
-    "icons": "node scripts/make-icons.js",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\""
   }
 }

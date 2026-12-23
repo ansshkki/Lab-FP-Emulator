@@ -1,13 +1,14 @@
 // Writes the web settings chosen by setup.ps1 into config.json, keeping every other setting.
 //   node scripts/setup-config.js --ip 192.168.1.10 --port 443 --network 192.168.1.0/24 --pfx certs/lab-server.pfx
 //   node scripts/setup-config.js --ip 192.168.1.10 --port 443 --network 192.168.1.0/24 --domain attendance.example.com
+//   node scripts/setup-config.js --mdb "\\server\Share\ATTBACKUP.MDB"      (only sets the attendance database)
 // Secrets come in environment variables: LAB_PFX_PASSPHRASE, LAB_CF_TOKEN.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { certPaths } from '../src/web/acme.js';
 
 const { values: a } = parseArgs({
-  options: { ip: { type: 'string' }, port: { type: 'string' }, network: { type: 'string' }, pfx: { type: 'string' }, domain: { type: 'string' }, show: { type: 'string' } },
+  options: { ip: { type: 'string' }, port: { type: 'string' }, network: { type: 'string' }, pfx: { type: 'string' }, domain: { type: 'string' }, mdb: { type: 'string' }, show: { type: 'string' } },
 });
 
 const file = 'config.json';
@@ -20,6 +21,12 @@ if (a.show === 'domain') {
 }
 if (a.show === 'has-token') {
   console.log(config.web?.acme?.cloudflareToken ? 'yes' : 'no');
+  process.exit(0);
+}
+
+if (a.mdb) {
+  config.attendanceDb = { ...config.attendanceDb, path: a.mdb };
+  writeFileSync(file, JSON.stringify(config, null, 2) + '\n');
   process.exit(0);
 }
 
@@ -51,7 +58,8 @@ config.web = {
   allowedNetworks: [a.network, '127.0.0.1/32', '::1/128'],
   adminNetworks: web.adminNetworks ?? null,
   minPunchIntervalMinutes: web.minPunchIntervalMinutes ?? 5,
-  labName: web.labName ?? 'Lab Attendance',
+  // 'Lab Attendance' was the default before the app got the lab's own name.
+  labName: web.labName && web.labName !== 'Lab Attendance' ? web.labName : 'مخبر الخطيب',
 };
 config.database ??= 'data/attendance.db';
 writeFileSync(file, JSON.stringify(config, null, 2) + '\n');

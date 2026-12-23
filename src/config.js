@@ -15,6 +15,12 @@ export const DEFAULT_CONFIG = {
   protocol: { unknownCommands: 'ack', unknownOptions: 'empty' },
   log: { dir: 'logs', console: 'info', hexBytes: 512 },
   database: 'data/attendance.db',
+  // The attendance program's own database (.mdb), read every 10 minutes for the history screen. Never written to.
+  attendanceDb: {
+    path: null,
+    // Leave types that mean "the admin approved this day" (forgotten punch), not a day off.
+    correctionLeaveTypes: ['OK'],
+  },
   web: {
     enabled: true,
     host: '0.0.0.0',
@@ -26,7 +32,7 @@ export const DEFAULT_CONFIG = {
     allowedNetworks: ['127.0.0.1/32', '::1/128'],
     adminNetworks: null, // null = same as allowedNetworks
     minPunchIntervalMinutes: 5,
-    labName: 'Lab Attendance',
+    labName: 'مخبر الخطيب',
   },
 };
 

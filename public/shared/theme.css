@@ -1,0 +1,21 @@
+/* Khatib lab identity (khatiblab.com): blue, red and the Cairo font. Used by the app and the admin page. */
+@font-face { font-family: Cairo; font-weight: 400 800; font-display: swap; src: url(fonts/cairo-arabic.woff2) format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+200C-200E, U+2010-2011, U+FB50-FDFF, U+FE70-FEFC; }
+@font-face { font-family: Cairo; font-weight: 400 800; font-display: swap; src: url(fonts/cairo-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+2000-200B, U+2012-206F, U+2212; }
+:root {
+  --bg: #f0f4fa;
+  --card: #fff;
+  --text: #1a2a3a;
+  --muted: #56687a;
+  --line: #d7e0ec;
+  --primary: #004aad;
+  --primary-dark: #003d8f;
+  --primary-soft: #e4edf9;
+  --red: #c62828;
+  --red-soft: #fcebeb;
+  --ok: #1b7a43;
+  --warn: #8f4e00;
+  color-scheme: light;
+  font-family: Cairo, Tajawal, system-ui, "Segoe UI", Tahoma, Arial, sans-serif;
+}

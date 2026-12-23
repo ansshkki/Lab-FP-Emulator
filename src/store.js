@@ -176,18 +176,24 @@ export class Store {
 
   // ---------- punches from phones ----------
 
-  lastPunchTime(enrollNo) {
-    return this.db.prepare('SELECT MAX(punch_time) AS t FROM punches WHERE enroll_no = ?').get(String(enrollNo))?.t ?? null;
+  lastPunch(enrollNo) {
+    return this.db.prepare('SELECT punch_time AS time, state FROM punches WHERE enroll_no = ? ORDER BY punch_time DESC, id DESC LIMIT 1').get(String(enrollNo)) ?? null;
   }
 
-  addPhonePunch({ enrollNo, deviceId, verify }) {
+  // Everything one employee punched from the phone, for the history screen.
+  phonePunches(enrollNo) {
+    return this.db.prepare("SELECT punch_time AS time, state FROM punches WHERE enroll_no = ? AND source = 'phone' ORDER BY punch_time").all(String(enrollNo));
+  }
+
+  // state: 0 = check in, 1 = check out
+  addPhonePunch({ enrollNo, deviceId, verify, state }) {
     const time = nowLocal();
     const r = this.db
       .prepare(
         `INSERT INTO punches (enroll_no, punch_time, state, verify, workcode, source, created_at, device_id)
-         VALUES (?, ?, 0, ?, 0, 'phone', ?, ?)`,
+         VALUES (?, ?, ?, ?, 0, 'phone', ?, ?)`,
       )
-      .run(enrollNo, time, verify, time, deviceId);
+      .run(enrollNo, time, state, verify, time, deviceId);
     return { id: Number(r.lastInsertRowid), time };
   }
 

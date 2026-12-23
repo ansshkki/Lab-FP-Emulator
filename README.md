@@ -2,7 +2,7 @@
 
 One server with two parts:
 
-1. **Phone app (PWA):** Employees tap **Punch** and confirm with their phone's fingerprint or face. It only works
+1. **Phone app (PWA):** Employees tap **Punch**, then **Check in** or **Check out**. It only works
    on the lab Wi-Fi, and only on the one phone the admin registered for them.
 2. **Device emulator:** It **pretends to be a ZKTeco attendance terminal** on port 4370 (UDP and TCP). Your
    existing "Attendance Management" program adds it like any other device and downloads the phone punches from it.
@@ -104,7 +104,8 @@ The setup asks for administrator rights, then:
 3. gets an https certificate (see below),
 4. writes `config.json`,
 5. asks for the admin password the first time,
-6. asks for the attendance database to import employees from (Enter = `\\server\Share\ATTBACKUP.MDB`, or `-Mdb "path"`),
+6. asks for the attendance database (Enter = `\\server\Share\ATTBACKUP.MDB`, or `-Mdb "path"`): employees are imported
+   from it, and the **سجل دوامي** screen re-reads it every 10 minutes (Windows task "Lab Attendance Sync"),
 7. opens the firewall (TCP 443 or 8443, TCP+UDP 4370),
 8. runs the server in the background as a Windows task that starts with the PC and restarts it if it stops,
 
@@ -190,20 +191,30 @@ Open `https://<your name>/admin/` on a lab computer.
 
 - **Add employees:** paste one per line: `101, Name`. Use the **same enrollment numbers** as in the attendance
   program, or the punches won't match anyone.
-- **Register a phone:** click **Registration code** next to the employee. A 6-digit code appears (valid 15 minutes,
+- **Register a phone:** click **رمز تسجيل** (registration code) next to the employee. A 6-digit code appears (valid 15 minutes,
   once). With the employee in front of you:
   1. They open `https://<your name>/app/` on their phone, on the lab Wi-Fi.
-  2. **iPhone:** Share → *Add to Home Screen*, then open the app from the Home Screen. (This matters: the
-     Home Screen app has its own storage.) **Android:** tap *Install the app* or use the browser menu.
-  3. They enter the code and tap **Register this phone**.
+  2. **iPhone:** Share → *Add to Home Screen*, then open the app from the Home Screen. (Recommended: the
+     Home Screen app has its own storage. **المتابعة من المتصفح** (continue in the browser) also works, but Safari may erase the registration
+     after 7 days of use without opening the app, and installing later needs a new code.) **Android:** tap **تثبيت التطبيق** or use the browser menu.
+  3. They enter the code and tap **تسجيل الهاتف**.
 - **New phone:** create a new code. Registering it switches off the old phone automatically.
-- **Lost or left phone:** click **Remove phone**.
+- **Lost or left phone:** click **إلغاء الهاتف** (remove phone).
 
 ### 3. Daily use
 
-Open the app → **Punch** → green check. A second tap within 5 minutes does not create a second
-punch. The punch is saved with the **server's** clock and is waiting for the attendance program as a punch from
+Open the app → **تسجيل الدوام** → **دخول** (in) or **خروج** (out), or **إلغاء** (cancel) → green check. Nothing is recorded before
+that choice. The same choice again within 5 minutes does not create a second punch. The punch is saved with the **server's** clock and is waiting for the attendance program as a punch from
 device number 2.
+
+**سجل دوامي** (in the app; the admin has a **سجل الدوام** button for every employee) shows, month by month,
+every punch, absence, lateness, early leave, leave day, missing punch and manual entry. It comes from the attendance
+program's database, with that program's own shifts and grace minutes, plus app punches it has not downloaded yet.
+
+- It is as fresh as the database file: if `ATTBACKUP.MDB` is a backup made once a day, the history is up to a day old.
+  Days without newer data are never shown as absent.
+- Employees see only their own history: the request is signed by their registered phone.
+- If the file stops being readable, the admin page says so; details are in `logs/sync.log`.
 
 ### How cheating is prevented
 
@@ -234,14 +245,16 @@ device number 2.
 | `protocol.unknownOptions` | `empty` | Answer to device options it doesn't know: `empty` (`name=`) or `error` |
 | `log.console` | `info` | `quiet`, `info` (one line per command), `debug` (every packet with hex) |
 | `database` | `data/attendance.db` | SQLite file with employees, phones and punches |
+| `attendanceDb.path` | set by the setup | The attendance program's .mdb, read (never changed) for the history screen |
+| `attendanceDb.correctionLeaveTypes` | `["OK"]` | Leave types that mean "approved by the admin" (a full working day), not a day off |
 | `web.enabled` | `true` | Run the phone app and admin page |
 | `web.port` | `8080` | Web port (`443` in production) |
 | `web.origin` | `http://localhost:8080` | The exact address phones open. The phone's key is stored per address: **changing it later means registering all phones again** |
 | `web.tls` | `null` | `{ "cert": "...pem", "key": "...pem" }` or `{ "pfx": "...pfx", "passphrase": "..." }` (what setup.ps1 writes) for HTTPS |
 | `web.allowedNetworks` | localhost only | Address ranges (CIDR) allowed to register and punch: the lab Wi-Fi |
 | `web.adminNetworks` | `null` | Ranges allowed to open the admin page (`null` = same as `allowedNetworks`) |
-| `web.minPunchIntervalMinutes` | `5` | A second punch within this time is ignored |
-| `web.labName` | `Lab Attendance` | Shown in the app |
+| `web.minPunchIntervalMinutes` | `5` | The same choice (check in, or check out) again within this time is ignored |
+| `web.labName` | `مخبر الخطيب` | Shown in the app |
 
 ## How it behaves
 
@@ -263,18 +276,20 @@ device number 2.
 | `src/zk/device.js` | Answers to each command |
 | `src/zk/server.js` | UDP and TCP listeners |
 | `src/store.js` | SQLite storage |
+| `src/history.js` | Attendance history: shifts, absence, lateness, early leave, leave, manual entries |
 | `src/log.js` | Protocol log |
 | `src/web/server.js` | Phone app and admin API: registration, punch checks, static files |
 | `src/web/net.js` | Lab network check |
 | `src/web/admin-auth.js` | Admin password and login sessions |
 | `public/app/` | Phone app (PWA) |
 | `public/admin/` | Admin page |
+| `public/shared/` | Lab identity (colors, logo, Cairo font) and the attendance history screen, used by both |
 | `scripts/punch.js` | Hand-entry tool |
 | `scripts/admin-password.js` | Sets the admin password |
-| `scripts/make-icons.js` | Draws the app icons |
 | `install.ps1` | Downloads the project from GitHub and runs the setup |
 | `setup.ps1`, `Setup.cmd` | One-step setup of the server PC |
 | `src/web/acme.js` | Let's Encrypt client (DNS validation, Cloudflare, automatic renewal) |
 | `scripts/import-mdb.ps1` | Imports employees from the attendance program's .mdb |
+| `scripts/sync-mdb.js`, `export-mdb.ps1`, `sync-hidden.vbs` | Copy the attendance history from the .mdb into `data/history.json` |
 | `scripts/setup-config.js`, `setup-domain.js`, `import-employees.js` | Helpers used by the setup and import scripts |
 | `test/` | Unit tests, web tests with a software phone key, and pyzk end-to-end tests (`$env:PYZK_PYTHON` = a python.exe with `pyzk` installed; skipped otherwise) |

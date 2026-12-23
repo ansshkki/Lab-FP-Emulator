@@ -1,7 +1,8 @@
 // Keeps the app's own files available, so it opens instantly and can explain when the server is unreachable.
 // API calls are never cached: punches always need the server.
-const CACHE = 'lab-attendance-v2';
-const SHELL = ['./', './index.html', './app.js', './style.css', './manifest.webmanifest', './icons/icon-192.png'];
+const CACHE = 'lab-attendance-v4';
+const SHELL = ['./', './index.html', './app.js', './style.css', '../shared/history.js', '../shared/history.css', '../shared/dates.js',
+  '../shared/theme.css', '../shared/logo.svg', '../shared/fonts/cairo-arabic.woff2', '../shared/fonts/cairo-latin.woff2', './manifest.webmanifest', './icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

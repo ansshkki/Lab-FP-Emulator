@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 30 536 370" role="img" aria-label="Khatiblab">
+  <path d="M98 40H150V390H14Q6 390 10 380L98 214Z" fill="#a3a5a8"/>
+  <path d="M150 40H202V214L290 380Q294 390 286 390H150Z" fill="#e0353b"/>
+  <rect x="140" y="40" width="22" height="350" fill="#c9cbce"/>
+  <path d="M394 40H452L288 236 456 390H396L226 236Z" fill="#e0353b"/>
+  <rect x="288" y="40" width="58" height="350" fill="#8e9094"/>
+  <path d="M346 232C372 186 410 168 450 168 498 168 524 200 524 252V390H466V260C466 236 456 222 436 222 404 222 372 250 346 290Z" fill="#8e9094"/>
+</svg>

@@ -38,6 +38,7 @@ async function startTestServer({ allowedNetworks = ['127.0.0.1/32', '::1/128'] }
   const port = nextPort++;
   const origin = `http://localhost:${port}`;
   const config = {
+    database: join(dir, 'att.db'),
     punches: { verifyMode: 1 },
     web: { host: '127.0.0.1', port, origin, allowedNetworks, minPunchIntervalMinutes: 5, labName: 'Test Lab' },
   };
@@ -80,16 +81,18 @@ async function startTestServer({ allowedNetworks = ['127.0.0.1/32', '::1/128'] }
   }
 
   async function punch(phone, deviceId, tamper = {}) {
+    const direction = tamper.direction ?? 'in';
     const s = await call('/api/punch/start', { deviceId });
     if (s.status !== 200) return s;
     return call('/api/punch/finish', {
       deviceId,
-      deviceSignature: tamper.deviceSignature ?? phone.deviceSign(`punch:${s.body.challenge}`),
+      direction,
+      deviceSignature: tamper.deviceSignature ?? phone.deviceSign(`punch:${s.body.challenge}:${tamper.signedDirection ?? direction}`),
     });
   }
 
   return {
-    store, origin, call, login, register, punch,
+    base, store, origin, call, login, register, punch,
     close: async () => {
       await server.close();
       store.close();
@@ -136,6 +139,34 @@ describe('employee flow', () => {
     assert.equal(again.status, 200);
     assert.equal(again.body.duplicate, true);
     assert.equal(t.store.activePunches().length, 1);
+
+    // (Move the first punch a minute back: two real taps are never in the same second.)
+    t.store.db.prepare("UPDATE punches SET punch_time = strftime('%Y-%m-%d %H:%M:%S', punch_time, '-1 minute')").run();
+    // Check out right after is a different choice: saved, and sent to the program as a check-out (state 1).
+    const out = await t.punch(phone, deviceId, { direction: 'out' });
+    assert.deepEqual([out.body.duplicate, out.body.state], [false, 1]);
+    assert.deepEqual(t.store.activePunches().map((p) => p.state), [0, 1]);
+
+    // The choice is part of what the phone signs, and an old app without the choice is told to reopen.
+    assert.equal((await t.punch(phone, deviceId, { direction: 'in', signedDirection: 'out' })).status, 403);
+    assert.equal((await t.punch(phone, deviceId, { direction: 'maybe' })).body.code, 'update-app');
+    assert.equal(t.store.activePunches().length, 2);
+
+    // The employee reads their own month, signed by the phone; app punches show before the program has them.
+    const month = out.body.time.slice(0, 7);
+    const history = async (signer, m = month) => {
+      const s = await t.call('/api/history/start', { deviceId });
+      return t.call('/api/history', { deviceId, month: m, deviceSignature: signer.deviceSign(`history:${s.body.challenge}:${m}`) });
+    };
+    const h = await history(phone);
+    assert.equal(h.status, 200, JSON.stringify(h.body));
+    assert.deepEqual(h.body.days[0].punches.map((p) => [p.kind, p.source]), [['in', 'app'], ['out', 'app']]);
+    assert.equal(h.body.updatedAt, null);
+    assert.equal((await history(new SoftPhone())).status, 403);
+    assert.equal((await history(phone, '2026-13')).status, 400);
+    const a = await t.call('/api/admin/history', { enrollNo: '101', month }, { admin: true });
+    assert.deepEqual(a.body.days, h.body.days);
+    assert.equal((await fetch(`${t.base}/api/admin/history`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' }, body: '{}' })).status, 401);
   });
 
   test('a registration code works once only', async () => {
@@ -189,14 +220,14 @@ describe('cheating attempts', () => {
     const s1 = await t.call('/api/punch/start', { deviceId });
     const s2 = await t.call('/api/punch/start', { deviceId }); // replaces the first challenge
     assert.equal(s2.status, 200);
-    const r = await t.call('/api/punch/finish', { deviceId, deviceSignature: phone.deviceSign(`punch:${s1.body.challenge}`) });
+    const r = await t.call('/api/punch/finish', { deviceId, direction: 'in', deviceSignature: phone.deviceSign(`punch:${s1.body.challenge}:in`) });
     assert.equal(r.status, 403);
     assert.equal(r.body.code, 'bad-device');
   });
 
   test('a recorded punch cannot be replayed', async () => {
     const s = await t.call('/api/punch/start', { deviceId });
-    const body = { deviceId, deviceSignature: phone.deviceSign(`punch:${s.body.challenge}`) };
+    const body = { deviceId, direction: 'in', deviceSignature: phone.deviceSign(`punch:${s.body.challenge}:in`) };
     const first = await t.call('/api/punch/finish', body);
     assert.equal(first.status, 200, JSON.stringify(first.body));
     const replay = await t.call('/api/punch/finish', body);

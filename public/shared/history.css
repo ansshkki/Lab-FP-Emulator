@@ -1,0 +1,31 @@
+/* Attendance history, shared by the employee app and the admin page. Uses the page's color variables. */
+.history { text-align: start; }
+.history[aria-busy] .h-body { opacity: 0.5; }
+.h-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.h-month { font-size: 18px; margin: 0; }
+.h-nav { font: inherit; font-size: 26px; line-height: 1; width: 44px; height: 44px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--card); color: var(--primary); cursor: pointer; }
+.h-nav:disabled { opacity: 0.35; cursor: default; }
+.h-totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+.h-total { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 8px 10px; display: flex; flex-direction: column; color: var(--muted); font-size: 13px; }
+.h-total b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.h-total.ok b { color: var(--ok); }
+.h-total.bad b { color: var(--red); }
+.h-total.warn b { color: var(--warn); }
+.h-total.leave b { color: var(--primary); }
+.h-days, .h-punches { list-style: none; margin: 0; padding: 0; }
+.h-day { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; margin-bottom: 8px; }
+.h-day.off { background: none; }
+.h-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.h-date { font-weight: 700; }
+.h-shift { color: var(--muted); font-size: 13px; }
+.h-status { margin-inline-start: auto; font-size: 14px; font-weight: 600; color: var(--muted); }
+.h-status.ok { color: var(--ok); }
+.h-status.bad { color: var(--red); }
+.h-status.leave { color: var(--primary); }
+.h-punches { margin-top: 6px; font-size: 15px; line-height: 1.7; }
+.h-punches b { font-variant-numeric: tabular-nums; }
+.h-tag { font-size: 12px; margin-inline-start: 8px; padding: 2px 7px; border-radius: 999px; background: var(--primary-soft); color: var(--primary-dark); }
+.h-tag.manual { background: #eceff5; color: #3b4a66; }
+.h-notes { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; font-size: 14px; font-weight: 600; color: var(--warn); }
+.h-empty, .h-source { color: var(--muted); font-size: 14px; text-align: center; margin: 16px 0; }
+.h-retry { font: inherit; display: block; margin: 0 auto; padding: 10px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); cursor: pointer; }

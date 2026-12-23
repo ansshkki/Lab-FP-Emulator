@@ -11,6 +11,7 @@ import { randomUUID, randomInt, randomBytes, verify as cryptoVerify, createPubli
 import { startAutoRenew } from './acme.js';
 import { makeNetworkCheck, normalizeIp } from './net.js';
 import { AdminSessions, FailureLimiter, verifyPassword } from './admin-auth.js';
+import { HistorySource, historyFiles, monthHistory } from '../history.js';
 import { nowLocal, parseLocal } from '../zk/time.js';
 
 const PUBLIC_DIR = resolve(import.meta.dirname, '../../public');
@@ -103,14 +104,16 @@ export async function startWebServer({ config, store, log }) {
   const adminAllowed = makeNetworkCheck(web.adminNetworks ?? web.allowedNetworks);
   const minGapMs = (web.minPunchIntervalMinutes ?? 5) * 60 * 1000;
   const verifyMode = config.punches?.verifyMode ?? 1;
-  const labName = web.labName ?? 'Lab Attendance';
+  const labName = web.labName ?? 'مخبر الخطيب';
 
   const admin = new AdminSessions();
   const loginLimiter = new FailureLimiter(5, 15 * 60 * 1000);
   const codeLimiter = new FailureLimiter(10, 15 * 60 * 1000);
   const clientErrorLimiter = new FailureLimiter(30, 10 * 60 * 1000);
   const regPending = new Map(); // token -> { code, enrollNo, deviceId, challenge, expires }
-  const punchChallenges = new Map(); // deviceId -> { challenge, expires }
+  const challenges = new Map(); // "<purpose>:<deviceId>" -> { challenge, expires }
+  const history = new HistorySource(historyFiles(config.database ?? 'data/attendance.db'), log);
+  const corrections = new Set((config.attendanceDb?.correctionLeaveTypes ?? ['OK']).map((n) => String(n).trim().toLowerCase()));
 
   const newChallenge = () => randomBytes(32).toString('base64url');
 
@@ -121,14 +124,42 @@ export async function startWebServer({ config, store, log }) {
   function requireLab(ip, kind, extra) {
     if (!onLab(ip)) {
       reject(kind, ip, 'not on the lab network', extra);
-      throw new HttpError(403, 'not-on-lab-network', 'Connect to the lab Wi-Fi to continue.');
+      throw new HttpError(403, 'not-on-lab-network', 'اتصل بشبكة واي فاي المخبر للمتابعة.');
     }
   }
 
   function requireDevice(deviceId) {
     const device = deviceId ? store.activeDevice(deviceId) : null;
-    if (!device) throw new HttpError(404, 'not-registered', 'This phone is not registered. Ask the admin for a registration code.');
+    if (!device) throw new HttpError(404, 'not-registered', 'هذا الهاتف غير مسجّل. اطلب رمز تسجيل من المسؤول.');
     return device;
+  }
+
+  function startChallenge(purpose, device) {
+    const challenge = newChallenge();
+    challenges.set(`${purpose}:${device.id}`, { challenge, expires: Date.now() + PUNCH_CHALLENGE_MS });
+    return { challenge, validForMs: PUNCH_CHALLENGE_MS };
+  }
+
+  // The phone must have signed "<purpose>:<challenge>:<detail>" with its own key. A challenge works once.
+  function checkSignature({ purpose, detail, device, signature, ip }) {
+    const key = `${purpose}:${device.id}`;
+    const ch = challenges.get(key);
+    challenges.delete(key);
+    if (!ch || ch.expires < Date.now()) throw new HttpError(400, 'expired', 'حاول مرة أخرى.');
+    if (!verifyDeviceSignature(device.deviceKey, `${purpose}:${ch.challenge}:${detail}`, signature)) {
+      reject(purpose, ip, 'device key signature does not match this phone', { enrollNo: device.enrollNo });
+      throw new HttpError(403, 'bad-device', 'تعذّر التحقق من هذا الهاتف. اطلب من المسؤول تسجيله من جديد.');
+    }
+  }
+
+  function historyOf(emp, month) {
+    if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(month)) throw new HttpError(400, 'bad-month', 'شهر غير معروف.');
+    const db = history.current();
+    return {
+      employee: { enrollNo: emp.enrollNo, name: emp.name },
+      ...monthHistory({ db, enrollNo: emp.enrollNo, month, appPunches: store.phonePunches(emp.enrollNo), corrections }),
+      updatedAt: history.readAt,
+    };
   }
 
   // ---------------- employee API ----------------
@@ -138,13 +169,13 @@ export async function startWebServer({ config, store, log }) {
 
     'POST /api/register/start': async ({ ip, body }) => {
       requireLab(ip, 'register');
-      if (codeLimiter.blocked(ip)) throw new HttpError(429, 'too-many-tries', 'Too many wrong codes. Wait 15 minutes.');
+      if (codeLimiter.blocked(ip)) throw new HttpError(429, 'too-many-tries', 'محاولات خاطئة كثيرة. انتظر 15 دقيقة.');
       const code = String(body.code ?? '').replace(/\D/g, '');
       const row = code.length === 6 ? store.validRegCode(code) : null;
       if (!row) {
         codeLimiter.fail(ip);
         reject('register', ip, 'wrong or expired code');
-        throw new HttpError(400, 'bad-code', 'That code is wrong or has expired. Ask the admin for a new one.');
+        throw new HttpError(400, 'bad-code', 'الرمز خاطئ أو انتهت صلاحيته. اطلب رمزاً جديداً من المسؤول.');
       }
       const emp = store.employee(row.enrollNo);
       const token = randomUUID();
@@ -157,10 +188,10 @@ export async function startWebServer({ config, store, log }) {
       requireLab(ip, 'register');
       const p = regPending.get(String(body.token ?? ''));
       regPending.delete(String(body.token ?? ''));
-      if (!p || p.expires < Date.now()) throw new HttpError(400, 'expired', 'Registration took too long. Enter the code again.');
+      if (!p || p.expires < Date.now()) throw new HttpError(400, 'expired', 'انتهت مهلة التسجيل. أدخل الرمز من جديد.');
       if (!verifyDeviceSignature(body.deviceKey, `register:${p.challenge}`, body.deviceSignature)) {
         reject('register', ip, 'bad device key', { enrollNo: p.enrollNo });
-        throw new HttpError(400, 'bad-device-key', 'This browser could not create a secure key.');
+        throw new HttpError(400, 'bad-device-key', 'تعذّر على هذا المتصفح إنشاء مفتاح آمن.');
       }
       try {
         store.registerDevice({
@@ -171,7 +202,7 @@ export async function startWebServer({ config, store, log }) {
           deviceKey: String(body.deviceKey),
         });
       } catch (err) {
-        throw new HttpError(400, 'expired', 'That code was already used or has expired. Ask the admin for a new one.');
+        throw new HttpError(400, 'expired', 'الرمز مستخدم أو انتهت صلاحيته. اطلب رمزاً جديداً من المسؤول.');
       }
       log.info(`web phone registered for employee ${p.enrollNo} (${String(body.label ?? '').slice(0, 40)})`);
       const emp = store.employee(p.enrollNo);
@@ -193,7 +224,7 @@ export async function startWebServer({ config, store, log }) {
       return {
         registered: true,
         employee: { enrollNo: device.enrollNo, name: device.name },
-        lastPunch: store.lastPunchTime(device.enrollNo),
+        lastPunch: store.lastPunch(device.enrollNo),
         onLabNetwork: onLab(ip),
         serverTime: nowLocal(),
       };
@@ -202,32 +233,42 @@ export async function startWebServer({ config, store, log }) {
     'POST /api/punch/start': async ({ ip, body }) => {
       const device = requireDevice(String(body.deviceId ?? ''));
       requireLab(ip, 'punch', { enrollNo: device.enrollNo, deviceId: device.id });
-      const challenge = newChallenge();
-      punchChallenges.set(device.id, { challenge, expires: Date.now() + PUNCH_CHALLENGE_MS });
-      return { challenge, validForMs: PUNCH_CHALLENGE_MS };
+      return startChallenge('punch', device);
     },
 
     'POST /api/punch/finish': async ({ ip, body }) => {
       const device = requireDevice(String(body.deviceId ?? ''));
-      const who = { enrollNo: device.enrollNo, deviceId: device.id };
-      requireLab(ip, 'punch', who);
-      const ch = punchChallenges.get(device.id);
-      punchChallenges.delete(device.id);
-      if (!ch || ch.expires < Date.now()) throw new HttpError(400, 'expired', 'Please try again.');
-
-      if (!verifyDeviceSignature(device.deviceKey, `punch:${ch.challenge}`, body.deviceSignature)) {
-        reject('punch', ip, 'device key signature does not match this phone', who);
-        throw new HttpError(403, 'bad-device', 'This phone could not be verified. Ask the admin to register it again.');
-      }
+      requireLab(ip, 'punch', { enrollNo: device.enrollNo });
+      const direction = body.direction;
+      if (direction !== 'in' && direction !== 'out') throw new HttpError(400, 'update-app', 'تم تحديث التطبيق. أغلقه وافتحه من جديد، ثم سجّل دوامك.');
+      checkSignature({ purpose: 'punch', detail: direction, device, signature: body.deviceSignature, ip });
       store.deviceUsed(device.id);
 
-      const last = store.lastPunchTime(device.enrollNo);
-      if (last && Date.now() - localToDate(last).getTime() < minGapMs) {
-        return { ok: true, duplicate: true, time: last, employee: { enrollNo: device.enrollNo, name: device.name } };
+      const state = direction === 'out' ? 1 : 0;
+      const employee = { enrollNo: device.enrollNo, name: device.name };
+      // The same choice again within a few minutes is a repeated tap. The other choice is a correction, so it is saved.
+      const last = store.lastPunch(device.enrollNo);
+      if (last && last.state === state && Date.now() - localToDate(last.time).getTime() < minGapMs) {
+        return { ok: true, duplicate: true, time: last.time, state, employee };
       }
-      const punch = store.addPhonePunch({ enrollNo: device.enrollNo, deviceId: device.id, verify: verifyMode });
-      log.info(`web punch: employee ${device.enrollNo} ${device.name} at ${punch.time}`);
-      return { ok: true, duplicate: false, time: punch.time, employee: { enrollNo: device.enrollNo, name: device.name } };
+      const punch = store.addPhonePunch({ enrollNo: device.enrollNo, deviceId: device.id, verify: verifyMode, state });
+      log.info(`web check-${direction}: employee ${device.enrollNo} ${device.name} at ${punch.time}`);
+      return { ok: true, duplicate: false, time: punch.time, state, employee };
+    },
+
+    'POST /api/history/start': async ({ ip, body }) => {
+      const device = requireDevice(String(body.deviceId ?? ''));
+      requireLab(ip, 'history', { enrollNo: device.enrollNo });
+      return startChallenge('history', device);
+    },
+
+    // One month of the phone owner's own attendance. Signed like a punch, so nobody can read someone else's.
+    'POST /api/history': async ({ ip, body }) => {
+      const device = requireDevice(String(body.deviceId ?? ''));
+      requireLab(ip, 'history', { enrollNo: device.enrollNo });
+      const month = String(body.month ?? '');
+      checkSignature({ purpose: 'history', detail: month, device, signature: body.deviceSignature, ip });
+      return historyOf(device, month);
     },
   };
 
@@ -235,12 +276,12 @@ export async function startWebServer({ config, store, log }) {
 
   const adminRoutes = {
     'POST /api/admin/login': async ({ ip, body, res }) => {
-      if (loginLimiter.blocked(ip)) throw new HttpError(429, 'too-many-tries', 'Too many wrong passwords. Wait 15 minutes.');
+      if (loginLimiter.blocked(ip)) throw new HttpError(429, 'too-many-tries', 'محاولات خاطئة كثيرة. انتظر 15 دقيقة.');
       const stored = store.getSetting('admin_password');
-      if (!stored) throw new HttpError(503, 'no-admin-password', 'No admin password yet. Run: npm run admin-password');
+      if (!stored) throw new HttpError(503, 'no-admin-password', 'لم تُحدَّد كلمة مرور المسؤول بعد. شغّل الأمر: npm run admin-password');
       if (!verifyPassword(String(body.password ?? ''), stored)) {
         loginLimiter.fail(ip);
-        throw new HttpError(401, 'bad-password', 'Wrong password.');
+        throw new HttpError(401, 'bad-password', 'كلمة المرور خاطئة.');
       }
       const token = admin.create();
       res.setHeader('Set-Cookie', `lab_admin=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure ? '; Secure' : ''}`);
@@ -259,6 +300,7 @@ export async function startWebServer({ config, store, log }) {
       codes: store.activeRegCodes(),
       allowedNetworks: web.allowedNetworks,
       minPunchIntervalMinutes: web.minPunchIntervalMinutes ?? 5,
+      historySync: history.status(),
     }),
 
     // Body: { text: "101, Name\n102, Other name" }  (comma, tab or space between number and name)
@@ -281,7 +323,7 @@ export async function startWebServer({ config, store, log }) {
 
     'POST /api/admin/codes': async ({ body }) => {
       const emp = store.employee(String(body.enrollNo ?? ''));
-      if (!emp) throw new HttpError(404, 'no-employee', 'No such employee.');
+      if (!emp) throw new HttpError(404, 'no-employee', 'الموظف غير موجود.');
       let code;
       do code = String(randomInt(0, 1_000_000)).padStart(6, '0');
       while (store.regCodeExists(code));
@@ -292,9 +334,15 @@ export async function startWebServer({ config, store, log }) {
 
     'POST /api/admin/devices/revoke': async ({ body }) => {
       const ok = store.revokeDevice(String(body.deviceId ?? ''), 'revoked by admin');
-      if (!ok) throw new HttpError(404, 'no-device', 'That phone is not active.');
+      if (!ok) throw new HttpError(404, 'no-device', 'هذا الهاتف غير مفعّل.');
       log.info(`web phone ${body.deviceId} revoked by admin`);
       return { ok };
+    },
+
+    'POST /api/admin/history': async ({ body }) => {
+      const emp = store.employee(String(body.enrollNo ?? ''));
+      if (!emp) throw new HttpError(404, 'no-employee', 'الموظف غير موجود.');
+      return historyOf(emp, String(body.month ?? ''));
     },
 
     'GET /api/admin/punches': async () => ({ punches: store.recentPunches(300) }),
@@ -344,7 +392,7 @@ export async function startWebServer({ config, store, log }) {
       }
       if (url.pathname.startsWith('/admin') && !adminAllowed(ip)) {
         res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS });
-        return res.end('The admin page is only available on the lab network.');
+        return res.end('صفحة المسؤول متاحة على شبكة المخبر فقط.');
       }
       return serveStatic(req, res, url.pathname);
     }
@@ -359,9 +407,9 @@ export async function startWebServer({ config, store, log }) {
       if (!route && url.pathname.startsWith('/api/admin/')) {
         route = adminRoutes[key];
         if (route) {
-          if (!adminAllowed(ip)) throw new HttpError(403, 'not-on-lab-network', 'The admin page is only available on the lab network.');
+          if (!adminAllowed(ip)) throw new HttpError(403, 'not-on-lab-network', 'صفحة المسؤول متاحة على شبكة المخبر فقط.');
           if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'fetch') throw new HttpError(400, 'bad-request', 'missing header');
-          if (key !== 'POST /api/admin/login' && !admin.valid(cookies(req).lab_admin)) throw new HttpError(401, 'login-required', 'Please log in.');
+          if (key !== 'POST /api/admin/login' && !admin.valid(cookies(req).lab_admin)) throw new HttpError(401, 'login-required', 'سجّل الدخول أولاً.');
         }
       }
       if (!route) throw new HttpError(404, 'not-found', 'Unknown API');
@@ -373,7 +421,7 @@ export async function startWebServer({ config, store, log }) {
     } catch (err) {
       if (err instanceof HttpError) return send(err.status, { error: err.message, code: err.code });
       log.warn(`web ${key}: ${err.stack}`);
-      send(500, { error: 'Server error. Please try again.', code: 'server-error' });
+      send(500, { error: 'خطأ في السيرفر. حاول مرة أخرى.', code: 'server-error' });
     }
   }
 
@@ -401,7 +449,7 @@ export async function startWebServer({ config, store, log }) {
   const sweep = setInterval(() => {
     const now = Date.now();
     for (const [k, v] of regPending) if (v.expires < now) regPending.delete(k);
-    for (const [k, v] of punchChallenges) if (v.expires < now) punchChallenges.delete(k);
+    for (const [k, v] of challenges) if (v.expires < now) challenges.delete(k);
   }, 60 * 1000);
   sweep.unref();
 

@@ -36,6 +36,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $taskName = 'Lab Attendance'
+$syncTaskName = 'Lab Attendance Sync'
 $fwGroup = 'Lab Attendance'
 
 function Step($text) { Write-Host ''; Write-Host "== $text" -ForegroundColor Cyan }
@@ -88,6 +89,7 @@ if ($Remove) {
   Step 'Removing the background server'
   Stop-LabServer
   Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+  Unregister-ScheduledTask -TaskName $syncTaskName -Confirm:$false -ErrorAction SilentlyContinue
   Get-NetFirewallRule -Group $fwGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   Ok 'Stopped. Automatic start and firewall rules removed. Your data in the "data" folder is kept.'
   Read-Host 'Press Enter to close'
@@ -312,6 +314,10 @@ try {
   # ---------- 6. employees ----------
   Step 'Employees'
   $defaultMdb = '\\server\Share\ATTBACKUP.MDB'
+  try {   # the path from an earlier setup
+    $saved = ([IO.File]::ReadAllText((Join-Path $root 'config.json')) | ConvertFrom-Json).attendanceDb.path
+    if ($saved) { $defaultMdb = $saved }
+  } catch { }
   if (-not $Mdb) {
     Info "Employees (numbers and names) are copied from the attendance program's database."
     $answer = (Read-Host "   Database path (Enter = $defaultMdb, or type skip)").Trim().Trim('"')
@@ -333,7 +339,11 @@ try {
       & $ps32 -NoProfile -ExecutionPolicy Bypass -File $import -Mdb $Mdb
       $code = $LASTEXITCODE
     }
-    if ($code -eq 0) { break }
+    if ($code -eq 0) {
+      & $node scripts\setup-config.js --mdb $Mdb   # the history screen reads the same database
+      if ($LASTEXITCODE -ne 0) { Fail 'Could not write config.json.' }
+      break
+    }
     if ($code -eq 3) {
       Write-Host '   No Access database driver on this PC. Install "Microsoft Access Database Engine", or add employees on the admin page.' -ForegroundColor Yellow
       break
@@ -346,6 +356,47 @@ try {
   }
   if (-not $Mdb) { Info 'No employees imported. Add them on the admin page, or run setup again to import them.' }
   Remove-Item Env:\LAB_NODE -ErrorAction SilentlyContinue
+
+  # ---------- 6b. attendance history: re-read the database every 10 minutes ----------
+  Step 'Attendance history'
+  $historyDb = $null
+  try { $historyDb = ([IO.File]::ReadAllText((Join-Path $root 'config.json')) | ConvertFrom-Json).attendanceDb.path } catch { }
+  Unregister-ScheduledTask -TaskName $syncTaskName -Confirm:$false -ErrorAction SilentlyContinue
+  if (-not $historyDb) {
+    Info 'No attendance database: the history screen will show app punches only.'
+  } else {
+    $syncLog = Join-Path $root 'logs\sync.log'
+    if ((Test-Path $syncLog) -and (Get-Item $syncLog).Length -gt 2MB) { Move-Item $syncLog "$syncLog.old" -Force }
+    $syncLine = "/c `"`"$node`" --disable-warning=ExperimentalWarning `"$(Join-Path $root 'scripts\sync-mdb.js')`" >> `"$syncLog`" 2>&1`""
+    $syncSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+      -ExecutionTimeLimit (New-TimeSpan -Minutes 8) -MultipleInstances IgnoreNew
+    $syncTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(10) -RepetitionInterval (New-TimeSpan -Minutes 10)
+    function Test-Sync($action, $principal) {
+      Register-ScheduledTask -TaskName $syncTaskName -Action $action -Trigger $syncTrigger -Principal $principal -Settings $syncSettings -Force | Out-Null
+      $statusFile = Join-Path $root 'data\history-status.json'
+      Remove-Item -LiteralPath $statusFile -Force -ErrorAction SilentlyContinue
+      Start-ScheduledTask -TaskName $syncTaskName
+      for ($i = 0; $i -lt 180; $i++) {
+        Start-Sleep -Seconds 1
+        if (Test-Path $statusFile) { Start-Sleep -Milliseconds 300; return ([IO.File]::ReadAllText($statusFile) | ConvertFrom-Json) }
+      }
+      return [pscustomobject]@{ ok = $false; error = 'it took too long' }
+    }
+    Info "Reading $historyDb"
+    $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument $syncLine -WorkingDirectory $root
+    $result = Test-Sync $action (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest)
+    if ($result.ok) {
+      Ok 'Connected. It is read again every 10 minutes.'
+    } else {
+      # Windows itself often may not open a shared folder on another PC, but the logged-in user may.
+      Info 'The background service cannot open it. Trying with your Windows user...'
+      $hidden = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\wscript.exe" -Argument "//B `"$(Join-Path $root 'scripts\sync-hidden.vbs')`" `"$node`"" -WorkingDirectory $root
+      $userName = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+      $result = Test-Sync $hidden (New-ScheduledTaskPrincipal -UserId $userName -LogonType Interactive -RunLevel Highest)
+      if ($result.ok) { Ok "Connected. It is read again every 10 minutes while $userName is logged in to this PC." }
+      else { Write-Host "   Not connected: $($result.error)" -ForegroundColor Yellow; Info 'Everything else works. It keeps trying every 10 minutes; the admin page shows the result.' }
+    }
+  }
 
   # ---------- 7. firewall ----------
   Step 'Firewall'

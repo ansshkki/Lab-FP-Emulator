@@ -1,10 +1,12 @@
 // Lab Attendance — employee app.
 // Registration (once): the admin's 6-digit code -> this phone creates a key that can't be copied off it.
-// Daily: tap Punch -> the phone signs a one-time challenge from the server -> done.
+// Daily: tap Punch -> choose check in or check out -> the phone signs a one-time challenge from the server -> done.
+import { historyView } from '../shared/history.js';
+import { dayMonth, weekdayDate } from '../shared/dates.js';
 
 const $ = (id) => document.getElementById(id);
-const VIEWS = ['loading', 'install', 'code', 'confirm', 'punch', 'done', 'revoked', 'unsupported'];
-const OFFLINE_MSG = "Can't reach the attendance server. Make sure you're connected to the lab Wi-Fi.";
+const VIEWS = ['loading', 'install', 'code', 'confirm', 'punch', 'choose', 'history', 'done', 'revoked', 'unsupported'];
+const OFFLINE_MSG = 'تعذّر الاتصال بالسيرفر. تأكد من اتصالك بشبكة واي فاي المخبر.';
 
 const state = {
   deviceId: null,
@@ -40,7 +42,7 @@ function setNetwork(onLab) {
   const n = $('net');
   if (onLab === null) return (n.hidden = true);
   n.hidden = false;
-  n.textContent = onLab ? 'Lab Wi-Fi ✓' : 'Not on lab Wi-Fi';
+  n.textContent = onLab ? 'شبكة المخبر ✓' : 'خارج شبكة المخبر';
   n.classList.toggle('off', !onLab);
 }
 
@@ -82,7 +84,7 @@ function reportError(step, err) {
 }
 
 function errorText(step, err) {
-  return err instanceof ApiError ? err.message : `Something went wrong. Try again.\n(${reportError(step, err)})`;
+  return err instanceof ApiError ? err.message : `حدث خطأ. حاول مرة أخرى.\n(${reportError(step, err)})`;
 }
 
 // ---------------- storage (IndexedDB keeps the non-extractable key) ----------------
@@ -119,34 +121,50 @@ function deviceLabel() {
   return navigator.userAgentData?.platform || 'Browser';
 }
 
-// "2026-12-17 08:02:00" -> "Today 08:02"
+// "2026-12-17 08:02:00" -> "اليوم 08:02"
 function when(t, now = state.serverTime) {
   if (!t) return '';
   const [d, time] = t.split(' ');
   const hm = time.slice(0, 5);
   const today = (now ?? '').slice(0, 10);
-  if (d === today) return `Today ${hm}`;
+  if (d === today) return `اليوم ${hm}`;
   const y = new Date(`${today}T12:00:00`);
   y.setDate(y.getDate() - 1);
   const yesterday = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`;
-  if (d === yesterday) return `Yesterday ${hm}`;
-  const dt = new Date(`${d}T12:00:00`);
-  return `${dt.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} ${hm}`;
+  if (d === yesterday) return `أمس ${hm}`;
+  return `${dayMonth(d)} ${hm}`;
 }
+
+// The clock shows the server's time, because that is the time that gets recorded.
+const localMs = (t) => new Date(t.replace(' ', 'T')).getTime();
+let clockOffset = 0;
+function tick() {
+  const d = new Date(Date.now() + clockOffset);
+  const p = (n) => String(n).padStart(2, '0');
+  $('clock').textContent = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  $('today').textContent = weekdayDate(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`);
+}
+tick();
+setInterval(tick, 1000);
 
 // ---------------- screens ----------------
 
 function showPunch(lastPunch) {
-  $('emp-name').textContent = state.employee?.name || 'Employee';
-  $('emp-no').textContent = state.employee ? `#${state.employee.enrollNo}` : '';
-  $('last-punch').textContent = lastPunch ? `Last punch: ${when(lastPunch)}` : '';
+  $('emp-name').textContent = state.employee?.name || `الموظف ${state.employee?.enrollNo ?? ''}`;
+  setLastPunch(lastPunch);
   show('punch');
+}
+
+// p = { time, state }: state 1 = check out
+function setLastPunch(p) {
+  $('last-punch').textContent = p ? `آخر حركة: ${p.state === 1 ? 'خروج' : 'دخول'}، ${when(p.time)}` : '';
 }
 
 function showInstall() {
   show('install');
   $('install-ios').hidden = !isIOS;
   $('install-android').hidden = isIOS;
+  $('ios-note').hidden = !isIOS;
 }
 
 function startRegistration() {
@@ -160,12 +178,12 @@ function startRegistration() {
 
 $('form-code').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const code = $('code').value.replace(/\D/g, '');
-  if (code.length !== 6) return message('Enter the 6 digits of your code.');
+  const code = $('code').value.replace(/[٠-٩]/g, (c) => c.charCodeAt(0) - 0x660).replace(/\D/g, '');
+  if (code.length !== 6) return message('أدخل أرقام الرمز الستة.');
   $('btn-code').disabled = true;
   try {
     state.reg = await api('/api/register/start', { code });
-    $('reg-name').textContent = state.reg.employee.name || `#${state.reg.employee.enrollNo}`;
+    $('reg-name').textContent = state.reg.employee.name || `الموظف ${state.reg.employee.enrollNo}`;
     show('confirm');
   } catch (err) {
     message(errorText('code', err));
@@ -197,7 +215,7 @@ $('btn-register').addEventListener('click', async () => {
     state.employee = r.employee;
     state.reg = null;
     showPunch(null);
-    message('All set. From now on, just tap Punch when you arrive.', 'info');
+    message('تم تسجيل هاتفك. افتح التطبيق عند الوصول وعند المغادرة، واضغط «تسجيل الدوام».', 'info');
   } catch (err) {
     if (err instanceof ApiError && (err.code === 'expired' || err.code === 'bad-code')) {
       startRegistration();
@@ -219,16 +237,25 @@ $('btn-reregister').addEventListener('click', async () => {
 
 // ---------------- punching ----------------
 
-$('btn-punch').addEventListener('click', async () => {
+// Punch only opens the choice. Nothing is recorded until Check in or Check out is tapped.
+$('btn-punch').addEventListener('click', () => {
+  $('choose-name').textContent = state.employee?.name || `الموظف ${state.employee?.enrollNo ?? ''}`;
+  show('choose');
+});
+$('btn-cancel').addEventListener('click', () => show('punch'));
+$('btn-in').addEventListener('click', () => punch('in'));
+$('btn-out').addEventListener('click', () => punch('out'));
+
+async function punch(direction) {
   if (state.busy) return;
   state.busy = true;
-  const btn = $('btn-punch');
-  btn.classList.add('busy');
+  const buttons = [$('btn-in'), $('btn-out'), $('btn-cancel')];
+  for (const b of buttons) b.disabled = true;
   hideMessage();
   try {
     const { challenge } = await api('/api/punch/start', { deviceId: state.deviceId });
-    const sig = await signWithDeviceKey(`punch:${challenge}`);
-    const r = await api('/api/punch/finish', { deviceId: state.deviceId, deviceSignature: b64(sig) });
+    const sig = await signWithDeviceKey(`punch:${challenge}:${direction}`);
+    const r = await api('/api/punch/finish', { deviceId: state.deviceId, direction, deviceSignature: b64(sig) });
     setNetwork(true);
     showDone(r);
   } catch (err) {
@@ -239,18 +266,18 @@ $('btn-punch').addEventListener('click', async () => {
     }
   } finally {
     state.busy = false;
-    btn.classList.remove('busy');
+    for (const b of buttons) b.disabled = false;
   }
-});
+}
 
 let doneTimer;
 function showDone(r) {
   state.serverTime = r.time;
-  $('done-title').textContent = r.duplicate ? 'Already punched' : 'Punched';
-  $('done-time').textContent = r.duplicate
-    ? `Your punch at ${r.time.slice(11, 16)} is already saved.`
-    : `${r.employee.name || ''} — ${r.time.slice(11, 16)}`;
-  $('last-punch').textContent = `Last punch: ${when(r.time)}`;
+  const what = r.state === 1 ? 'الخروج' : 'الدخول';
+  $('done-title').textContent = r.duplicate ? `${what} مسجّل من قبل` : `تم تسجيل ${what}`;
+  $('done-time').textContent = r.time.slice(11, 16);
+  $('done-note').textContent = r.duplicate ? 'حركتك محفوظة، ولا داعي لتكرارها.' : r.employee.name || '';
+  setLastPunch(r);
   show('done');
   navigator.vibrate?.(60);
   clearTimeout(doneTimer);
@@ -261,6 +288,25 @@ function backToPunch() {
   if (currentView() === 'done') show('punch');
 }
 $('btn-done').addEventListener('click', backToPunch);
+
+// ---------------- my attendance ----------------
+
+$('btn-history').addEventListener('click', () => {
+  show('history');
+  historyView($('history'), async (month) => {
+    month ??= (await api('/api/info')).serverTime.slice(0, 7);
+    try {
+      const { challenge } = await api('/api/history/start', { deviceId: state.deviceId });
+      const sig = await signWithDeviceKey(`history:${challenge}:${month}`);
+      return await api('/api/history', { deviceId: state.deviceId, month, deviceSignature: b64(sig) });
+    } catch (err) {
+      if (err.code === 'not-registered') show('revoked');
+      if (err.code === 'not-on-lab-network' || err.code === 'offline') setNetwork(false);
+      throw new Error(errorText('history', err));
+    }
+  });
+});
+$('btn-history-back').addEventListener('click', () => show('punch'));
 
 // ---------------- install ----------------
 
@@ -290,7 +336,7 @@ async function start() {
 
   if (!window.isSecureContext || !crypto?.subtle) {
     $('unsupported-why').textContent =
-      'Open the app from its secure address (https://…). If you did, this browser is too old: update your phone.';
+      'افتح التطبيق من عنوانه الآمن الذي يبدأ بـ https. وإن كنت قد فعلت، فالمتصفح قديم ويحتاج الهاتف إلى تحديث.';
     return show('unsupported');
   }
 
@@ -300,6 +346,7 @@ async function start() {
     document.title = info.labName;
     state.serverTime = info.serverTime;
     setNetwork(info.onLabNetwork);
+    clockOffset = localMs(info.serverTime) - Date.now();
   } catch {
     setNetwork(false);
   }
@@ -324,7 +371,7 @@ async function start() {
   }
 
   // Not registered on this phone yet.
-  if (!isStandalone && (isIOS || !sessionStorage.getItem('skip-install'))) return showInstall();
+  if (!isStandalone && !sessionStorage.getItem('skip-install')) return showInstall();
   startRegistration();
 }
 
