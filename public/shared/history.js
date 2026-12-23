@@ -74,6 +74,7 @@ export function historyView(container, load) {
   const prev = el('button', 'h-nav', '›');
   const next = el('button', 'h-nav', '‹');
   prev.type = next.type = 'button';
+  prev.dir = next.dir = 'ltr'; // in right-to-left text the browser would mirror the arrows
   prev.setAttribute('aria-label', 'الشهر السابق');
   next.setAttribute('aria-label', 'الشهر التالي');
   const title = el('h2', 'h-month', '…');
